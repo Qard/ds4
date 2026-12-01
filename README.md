@@ -18,6 +18,32 @@ We test things in integration: model loading, prompt rendering,
 tool calls, KV state, the HTTP server, and the coding agent are built and tested together.
 The repository also includes tools and data for GGUF, imatrix, quality, and speed.
 
+## Amazon Ergo on Apple Silicon
+
+This fork loads the Amazon Ergo MXFP4 Hugging Face snapshot directly on Metal.
+Download the complete pinned snapshot into a directory with roughly 583 GiB
+available for weights:
+
+```sh
+model="$HOME/.ds4/models/amazon-ergo-mxfp4"
+hf download Amazon-FMR/Ergo --revision 5700ec7df58ec686f71aff5705e640c03aa530f9 --local-dir "$model"
+make
+./ds4 --metal --model "$model" --ctx 4096 -n 32 -p "Explain what an SSD does."
+./ds4-server --metal --model "$model" --ctx 4096 --port 8000
+```
+
+Ergo keeps shared weights in unified memory and loads routed experts from
+the snapshot on demand into a bounded cache. Each session uses BF16 KV,
+retaining 512 tokens per local attention layer and the full session history
+per global attention layer. The planner budgets for one live session and
+caps model allocations using the Metal working-set recommendation and a
+16 GiB host memory reserve. Start with a short context to reduce KV usage.
+
+Set `DS4_ERGO_MEMORY_REPORT=1` when checking allocation and expert-cache
+statistics. The Metal fixture suite runs with `make test-ergo-metal`.
+Full-checkpoint generation and host memory pressure still need validation
+on the 128 GiB M5 Max.
+
 ## Supported hardware
 
 * **Metal**, the primary target, on Macs with 64 GB (for Qwen Flash next) and 96 GB or more (for DeepSeek and GLM). Smaller machines can use SSD streaming. SSD streaming is also needed in order to run very large models such as full GLM 5.x (not Flash) on 128GB systems.

@@ -1,5 +1,8 @@
 # Ergo feasibility prototype
 
+This document records the original feasibility experiment. See the
+[README](../README.md#amazon-ergo-on-apple-silicon) for current runtime usage.
+
 The Ergo decoder primitives compile into the standard Metal runtime, and the
 fixture target links against the same runtime object as the CLI and server.
 The block fixtures reuse the existing FP32 projections, GLM sigmoid router,
