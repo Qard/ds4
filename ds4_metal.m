@@ -4907,6 +4907,7 @@ static NSString *ds4_gpu_full_source(void) {
         @[@"DS4_METAL_SET_ROWS_SOURCE",   @"metal/set_rows.metal"],
         @[@"DS4_METAL_QWEN4_SOURCE",      @"metal/qwen4.metal"],
         @[@"DS4_METAL_QWEN4_VISION_SOURCE", @"metal/qwen4_vision.metal"],
+        @[@"DS4_METAL_ERGO_SOURCE", @"metal/ergo.metal"],
     ];
 
     NSMutableString *source = [NSMutableString stringWithString:base];
@@ -54439,7 +54440,4 @@ int ds4_gpu_qwen4_hc_mix_rows_tensor(ds4_gpu_tensor *mixed, const ds4_gpu_tensor
                           MTLSizeMake((n_embd + 255) / 256, n_tokens, 1), MTLSizeMake(256, 1, 1), 0);
 }
 
-/* Ergo prototype builds reuse this runtime without changing release dispatch. */
-#ifdef DS4_ERGO_PROBE
-#include "tests/ergo_probe_metal.inc"
-#endif
+#include "ds4_ergo_metal.inc"

@@ -1,6 +1,3 @@
-#include <metal_stdlib>
-using namespace metal;
-
 kernel void ergo_relu2(device const float *x, device float *y,
                       constant uint &n, uint i [[thread_position_in_grid]]) {
     if (i < n) { float v = max(x[i], 0.0f); y[i] = v * v; }

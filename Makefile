@@ -942,7 +942,7 @@ ds4_eval_cpu.o: ds4_eval.c ds4_eval_cases.h ds4.h ds4_ssd.h ds4_distributed.h ds
 ds4_agent_cpu.o: ds4_agent.c ds4.h ds4_ssd.h ds4_distributed.h ds4_help.h ds4_prompt_prefix.h ds4_kvstore.h ds4_web.h linenoise.h
 	$(CC) $(CFLAGS) -DDS4_NO_GPU -c -o $@ ds4_agent.c
 
-ds4_metal.o: ds4_metal.m ds4_metal_device.h ds4.h ds4_gpu.h ds4_gpu_tp.h ds4_deepseek41_gpu.h ds4_image.h $(METAL_SRCS)
+ds4_metal.o: ds4_metal.m ds4_ergo_gpu.h ds4_ergo_metal.inc ds4_metal_device.h ds4.h ds4_gpu.h ds4_gpu_tp.h ds4_deepseek41_gpu.h ds4_image.h $(METAL_SRCS)
 	$(CC) $(OBJCFLAGS) -c -o $@ ds4_metal.m
 
 tests/test_glm53_kda.o: tests/test_glm53_kda.c ds4_gpu.h
@@ -1540,7 +1540,7 @@ clean:
 	rm -f tests/test_qwen4_resident_arithmetic
 	rm -f tests/test_qwen4_ple_prefetch
 	rm -f tests/test_web_recovery
-	rm -f tests/test_ergo_metal tests/ds4_ergo_probe.o tests/ergo_ssd_probe
+	rm -f tests/test_ergo_metal tests/ergo_ssd_probe
 	rm -f tests/test_metal_ssd_experts
 	rm -f tests/test_metal_ssd_reuse
 	rm -f tests/test_metal_command_memory
@@ -1621,11 +1621,8 @@ gguf-tools/quality-testing/score_official_verify: gguf-tools/quality-testing/sco
 
 # Ergo feasibility target: small fixtures, no full model required.
 ifeq ($(UNAME_S),Darwin)
-tests/ds4_ergo_probe.o: ds4_metal.m tests/ergo_probe_metal.inc tests/ergo_probe.h
-	$(CC) $(OBJCFLAGS) -DDS4_ERGO_PROBE -c -o $@ ds4_metal.m
-
-tests/test_ergo_metal: tests/test_ergo_metal.c tests/ergo_probe.h tests/ds4_ergo_probe.o $(filter-out ds4_metal.o,$(CORE_OBJS))
-	$(CC) $(filter-out -ffast-math,$(CFLAGS)) -I. -Itests -o $@ tests/test_ergo_metal.c tests/ds4_ergo_probe.o $(filter-out ds4_metal.o,$(CORE_OBJS)) $(METAL_LDLIBS)
+tests/test_ergo_metal: tests/test_ergo_metal.c ds4_ergo_gpu.h $(CORE_OBJS)
+	$(CC) $(filter-out -ffast-math,$(CFLAGS)) -I. -o $@ $< $(CORE_OBJS) $(METAL_LDLIBS)
 
 .PHONY: test-ergo-metal
 test-ergo-metal: tests/test_ergo_metal

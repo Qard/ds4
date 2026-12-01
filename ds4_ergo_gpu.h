@@ -1,7 +1,7 @@
-/* Experimental Ergo block primitives, not a model-loading API. */
-#ifndef DS4_ERGO_PROBE_H
-#define DS4_ERGO_PROBE_H
-#include "../ds4_gpu.h"
+/* Metal primitives for the Ergo decoder. */
+#ifndef DS4_ERGO_GPU_H
+#define DS4_ERGO_GPU_H
+#include "ds4_gpu.h"
 int ds4_gpu_ergo_relu2(ds4_gpu_tensor *out, const ds4_gpu_tensor *x, uint32_t n);
 int ds4_gpu_ergo_residual(ds4_gpu_tensor *out, const ds4_gpu_tensor *branch,
     const ds4_gpu_tensor *residual, const ds4_gpu_tensor *gate, uint32_t n);

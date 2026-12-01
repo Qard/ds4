@@ -1,5 +1,5 @@
 #define _DARWIN_C_SOURCE
-#include "ergo_probe.h"
+#include "ds4_ergo_gpu.h"
 #include <fcntl.h>
 #include <math.h>
 #include <stdint.h>

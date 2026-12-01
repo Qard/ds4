@@ -1,11 +1,10 @@
 # Ergo feasibility prototype
 
-This is an opt-in Metal experiment in the existing Qard/ds4 fork. It is not an
-Ergo model loader or a chat-capable port. Release builds do not compile the new
-shader or expose the prototype functions: `DS4_ERGO_PROBE` enables them only in
-a separate test runtime object. The existing production Metal runtime, FP32
-projections, GLM sigmoid router, RMS normalization, weighted reduction and
-MXFP4 projection kernels are reused.
+The Ergo decoder primitives compile into the standard Metal runtime, and the
+fixture target links against the same runtime object as the CLI and server.
+The block fixtures reuse the existing FP32 projections, GLM sigmoid router,
+RMS normalization, weighted reduction and MXFP4 projection kernels. Loading
+and generation for Ergo checkpoints still require engine integration.
 
 ## What runs
 
