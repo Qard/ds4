@@ -26,7 +26,7 @@ DS4_DSPARK_SUPPORT ?= gguf/DeepSeek-V4-Flash-DSpark-support-0731.gguf
 
 ifeq ($(UNAME_S),Darwin)
 METAL_LDLIBS := $(LDLIBS) -framework Foundation -framework Metal
-CORE_OBJS = ds4.o ds4_image.o ds4_distributed.o ds4_tp.o ds4_ssd.o ds4_metal.o ds4_ergo_checkpoint.o ds4_ergo_cache.o ds4_ergo_weights.o ds4_ergo_runtime.o ds4_ergo_tokenizer.o ds4_layer_pack.o ds4_engram.o
+CORE_OBJS = ds4.o ds4_image.o ds4_distributed.o ds4_tp.o ds4_ssd.o ds4_metal.o ds4_ergo_checkpoint.o ds4_ergo_cache.o ds4_ergo_quants.o ds4_ergo_weights.o ds4_ergo_runtime.o ds4_ergo_tokenizer.o ds4_layer_pack.o ds4_engram.o
 CPU_CORE_OBJS = ds4_cpu.o ds4_image.o ds4_distributed.o ds4_tp.o ds4_ssd.o ds4_layer_pack.o
 else
 CFLAGS += -D_GNU_SOURCE -fno-finite-math-only
@@ -1627,7 +1627,10 @@ tests/test_ergo_metal: tests/test_ergo_metal.c ds4_ergo_gpu.h $(CORE_OBJS)
 ds4_ergo_checkpoint.o: ds4_ergo_checkpoint.m ds4_ergo_checkpoint.h ds4_ergo_weights.h
 	$(CC) $(OBJCFLAGS) -c -o $@ $<
 
-ds4_ergo_cache.o: ds4_ergo_cache.c ds4_ergo_cache.h ds4_ergo_checkpoint.h
+ds4_ergo_quants.o: gguf-tools/quants.c gguf-tools/quants.h
+	$(CC) $(filter-out -ffast-math,$(CFLAGS)) -c -o $@ $<
+
+ds4_ergo_cache.o: ds4_ergo_cache.c ds4_ergo_cache.h ds4_ergo_checkpoint.h gguf-tools/quants.h
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 ds4_ergo_weights.o: ds4_ergo_weights.c ds4_ergo_weights.h ds4_ergo_gpu.h ds4_ergo_checkpoint.h

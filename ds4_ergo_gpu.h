@@ -23,7 +23,7 @@ typedef struct {
 /* Execute the two resident projections and their ReLU² activation. The
  * caller applies per-expert RMS normalization before weighting the route. */
 int ds4_gpu_ergo_encode_expert(const void *arena, uint64_t arena_bytes,
-    uint64_t up, uint64_t down, uint32_t hidden, uint32_t intermediate,
+    uint64_t up, uint64_t down, uint32_t down_type, uint32_t hidden, uint32_t intermediate,
     const ds4_gpu_tensor *input, ds4_gpu_tensor *mid, ds4_gpu_tensor *output, bool bf16);
 int ds4_gpu_ergo_cached_expert(ds4_ergo_cache *cache,
     const void *arena, uint64_t arena_bytes, const ds4_ergo_expert_weights *weights,

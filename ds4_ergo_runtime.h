@@ -7,6 +7,7 @@ typedef struct {
     uint32_t expert_slots;
 } ds4_ergo_memory_plan;
 
+uint64_t ds4_ergo_expert_slot_bytes(void);
 bool ds4_ergo_plan_memory(uint64_t physical, uint64_t metal_limit,
                           uint64_t resident, uint32_t context,
                           uint64_t expert_limit, ds4_ergo_memory_plan *out);

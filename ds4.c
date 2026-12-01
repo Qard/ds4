@@ -76479,8 +76479,7 @@ int ds4_session_create(ds4_session **out, ds4_engine *e, int ctx_size) {
     if (e->ergo) {
         *out = NULL;
         ds4_ergo_memory_plan plan;
-        const uint64_t slot_bytes = (uint64_t)DS4_ERGO_HIDDEN *
-                                     DS4_ERGO_INTERMEDIATE / 32 * 17 * 2;
+        const uint64_t slot_bytes = ds4_ergo_expert_slot_bytes();
         uint64_t requested = e->ssd_streaming_cache_bytes;
         if (!requested && e->ssd_streaming_cache_experts)
             requested = slot_bytes * e->ssd_streaming_cache_experts;

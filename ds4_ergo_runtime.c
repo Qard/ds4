@@ -6,13 +6,22 @@
 #include <string.h>
 #include <sys/mman.h>
 
+static uint64_t ergo_expert_matrix_bytes(bool q2) {
+    const uint64_t weights = (uint64_t)DS4_ERGO_HIDDEN * DS4_ERGO_INTERMEDIATE;
+    return q2 ? weights / 256 * 84 : weights / 32 * 17;
+}
+
+uint64_t ds4_ergo_expert_slot_bytes(void) {
+    return ergo_expert_matrix_bytes(false) +
+           ergo_expert_matrix_bytes(getenv("DS4_ERGO_Q2_DOWN_DIR") != NULL);
+}
+
 bool ds4_ergo_plan_memory(uint64_t physical, uint64_t metal_limit,
                           uint64_t resident, uint32_t context,
                           uint64_t expert_limit, ds4_ergo_memory_plan *out) {
     const uint64_t reserve = UINT64_C(16) << 30;
     const uint64_t scratch = UINT64_C(256) << 20;
-    const uint64_t slot_bytes = (uint64_t)DS4_ERGO_HIDDEN *
-                                DS4_ERGO_INTERMEDIATE / 32 * 17 * 2;
+    const uint64_t slot_bytes = ds4_ergo_expert_slot_bytes();
     if (!out || !context || context > 1048576 || physical <= reserve || !metal_limit)
         return false;
     uint64_t limit = physical - reserve;
@@ -153,6 +162,7 @@ struct ds4_ergo_decoder {
     const ds4_ergo_weights *weights;
     const ds4_ergo_resident *resident;
     ds4_ergo_cache *cache;
+    bool q2_down;
     void *arena;
     uint64_t arena_bytes;
     ds4_gpu_tensor *k[DS4_ERGO_LAYERS], *v[DS4_ERGO_LAYERS];
@@ -176,6 +186,9 @@ void ds4_ergo_decoder_free(ds4_ergo_decoder *d) {
         ds4_ergo_cache_stats stats = ds4_ergo_cache_get_stats(d->cache);
         fprintf(stderr, "ds4: Ergo expert cache hits=%" PRIu64 " misses=%" PRIu64
                         " fills=%" PRIu64 "\n", stats.hits, stats.misses, stats.fills);
+        if (d->q2_down)
+            fprintf(stderr, "ds4: Ergo Q2_K sidecar hits=%" PRIu64 " conversions=%" PRIu64 "\n",
+                    stats.sidecar_hits, stats.conversions);
         ds4_gpu_print_memory_report("Ergo decoder at teardown");
     }
     for (unsigned i = 0; i < DS4_ERGO_LAYERS; i++) {
@@ -203,7 +216,8 @@ void ds4_ergo_decoder_free(ds4_ergo_decoder *d) {
 ds4_ergo_decoder *ds4_ergo_decoder_create(const ds4_ergo_weights *weights,
     const ds4_ergo_resident *resident, const ds4_ergo_memory_plan *memory,
     uint32_t context, char *err, size_t errlen) {
-    const uint64_t matrix = (uint64_t)DS4_ERGO_HIDDEN * DS4_ERGO_INTERMEDIATE / 32 * 17;
+    const char *q2_dir = getenv("DS4_ERGO_Q2_DOWN_DIR");
+    const uint64_t matrix = ergo_expert_matrix_bytes(false);
     if (!weights || !resident || !memory || !context || !memory->expert_arena) {
         snprintf(err, errlen, "Ergo: invalid decoder memory plan");
         return NULL;
@@ -217,8 +231,15 @@ ds4_ergo_decoder *ds4_ergo_decoder_create(const ds4_ergo_weights *weights,
     d->arena = mmap(NULL, d->arena_bytes, PROT_READ | PROT_WRITE,
                     MAP_PRIVATE | MAP_ANON, -1, 0);
     if (d->arena == MAP_FAILED) goto fail;
-    d->cache = ds4_ergo_cache_create(d->arena, d->arena_bytes, matrix);
+    d->q2_down = q2_dir != NULL;
+    d->cache = ds4_ergo_cache_create_sized(d->arena, d->arena_bytes, matrix,
+                                         ergo_expert_matrix_bytes(d->q2_down));
     if (!d->cache) goto fail;
+    if (q2_dir && !ds4_ergo_cache_set_q2_dir(d->cache, q2_dir)) {
+        snprintf(err, errlen, "Ergo: DS4_ERGO_Q2_DOWN_DIR must name an existing directory");
+        ds4_ergo_decoder_free(d);
+        return NULL;
+    }
     for (unsigned i = 0; i < DS4_ERGO_LAYERS; i++) {
         uint64_t bytes = (uint64_t)ergo_capacity(i, context) *
                          DS4_ERGO_KV_HEADS * DS4_ERGO_HEAD_DIM * sizeof(uint16_t);
@@ -369,7 +390,7 @@ static bool ergo_ffn_step(ds4_ergo_decoder *d, unsigned layer) {
         for (size_t i = 0; ok && i < count; i++) {
             const size_t route = first + i;
             ok = ds4_gpu_ergo_encode_expert(d->arena, d->arena_bytes, up[i],
-                    down[i], hidden, DS4_ERGO_INTERMEDIATE, d->norm, d->mid,
+                    down[i], d->q2_down ? 10 : 39, hidden, DS4_ERGO_INTERMEDIATE, d->norm, d->mid,
                     d->expert_raw, true) &&
                  ergo_norm(d, d->route[route], d->expert_raw,
                     w->expert_norm + (uint64_t)ids[route] * hidden * sizeof(float)) &&

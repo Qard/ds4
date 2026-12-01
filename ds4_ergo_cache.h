@@ -8,6 +8,9 @@ typedef struct ds4_ergo_cache ds4_ergo_cache;
  * its slots before requesting another expert that may evict those slots. */
 ds4_ergo_cache *ds4_ergo_cache_create(void *arena, size_t arena_bytes,
                                       size_t matrix_bytes);
+ds4_ergo_cache *ds4_ergo_cache_create_sized(void *arena, size_t arena_bytes,
+                                            size_t up_bytes, size_t down_bytes);
+bool ds4_ergo_cache_set_q2_dir(ds4_ergo_cache *cache, const char *path);
 void ds4_ergo_cache_free(ds4_ergo_cache *cache);
 
 /* The cache borrows immutable tensor descriptors. A failed read leaves the
@@ -23,6 +26,6 @@ bool ds4_ergo_cache_get_batch(ds4_ergo_cache *cache, uint32_t layer,
     const ds4_ergo_tensor *up_scales, const ds4_ergo_tensor *down,
     const ds4_ergo_tensor *down_scales, uint64_t *up_offsets, uint64_t *down_offsets);
 size_t ds4_ergo_cache_capacity(const ds4_ergo_cache *cache);
-typedef struct { uint64_t hits, misses, fills; } ds4_ergo_cache_stats;
+typedef struct { uint64_t hits, misses, fills, sidecar_hits, conversions; } ds4_ergo_cache_stats;
 ds4_ergo_cache_stats ds4_ergo_cache_get_stats(const ds4_ergo_cache *cache);
 #endif

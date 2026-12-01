@@ -50,6 +50,26 @@ with an 88.26 GiB footprint at teardown. macOS reported at least 22%
 system-wide memory free across the two runs, and swap usage ended below
 the pre-run baseline.
 
+### Experimental Q2_K expert residency
+
+Set `DS4_ERGO_Q2_DOWN_DIR` to an existing, writable directory to store
+routed down projections in Q2_K. The up projection stays in MXFP4.
+The decoder uses Q2_K directly from its Metal cache. The first miss for
+each expert converts and saves the packed down matrix. Later misses can
+read the packed matrix from the sidecar. Each converted file uses 10.5 MiB,
+and converting every routed expert would use about 165 GiB of extra disk
+space. Keep the original checkpoint alongside the sidecar.
+
+```sh
+mkdir -p "$HOME/.ds4/ergo-q2-down"
+DS4_ERGO_Q2_DOWN_DIR="$HOME/.ds4/ergo-q2-down" DS4_ERGO_MEMORY_REPORT=1 \
+  ./ds4 --metal --model "$model" --ctx 4096 --ssd-streaming-cache-experts 40GB -p "Hello"
+```
+
+This is a lossy, opt-in mode. A 40 GiB cache holds 1,489 mixed-format
+pairs, compared with 1,204 MXFP4 pairs. Benchmark cold and warmed sidecars
+separately because conversion runs synchronously on the first miss.
+
 ## Supported hardware
 
 * **Metal**, the primary target, on Macs with 64 GB (for Qwen Flash next) and 96 GB or more (for DeepSeek and GLM). Smaller machines can use SSD streaming. SSD streaming is also needed in order to run very large models such as full GLM 5.x (not Flash) on 128GB systems.
