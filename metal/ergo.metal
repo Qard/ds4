@@ -70,25 +70,47 @@ static inline float ergo_cache_at(device const uchar *cache, uint i, uint bf16) 
                   ((device const float *)cache)[i];
 }
 
-// Deliberately simple exact-attention oracle for the prototype, not a long-
-// context production kernel. Uses a bounded ring only for local layers.
+// A SIMD group owns one head. Each lane holds up to eight output channels
+// and shares the score reduction, so K is read only once per query head.
 kernel void ergo_attention(constant ergo_attn_args &a, device const float *q,
         device const uchar *kc, device const uchar *vc, device float *out,
-        uint i [[thread_position_in_grid]]) {
-    uint head = i / a.dim, d = i % a.dim;
-    if (head >= a.heads) return;
+        uint head [[threadgroup_position_in_grid]],
+        ushort lane [[thread_index_in_simdgroup]]) {
     uint kv = head / (a.heads / a.kv_heads);
-    uint first = a.window && a.pos+1 > a.window ? a.pos+1-a.window : 0;
-    float max_score = -INFINITY, denom = 0, value = 0;
-    for (uint t = first; t <= a.pos; ++t) {
-        uint off = ((t % a.capacity) * a.kv_heads+kv)*a.dim;
-        float dot = 0;
-        for (uint j = 0; j < a.dim; ++j) dot += q[head*a.dim+j] * ergo_cache_at(kc, off+j, a.bf16);
-        float score = dot * rsqrt(float(a.dim));
-        // Online stable softmax avoids a context-sized score allocation.
-        float next = max(max_score, score), old = exp(max_score-next), w = exp(score-next);
-        denom = denom*old+w; value = value*old+w*ergo_cache_at(vc, off+d, a.bf16); max_score = next;
+    uint first = a.window && a.pos + 1 > a.window ? a.pos + 1 - a.window : 0;
+    uint width = (a.dim + 31) / 32;
+    float query[8], values[8] = {};
+    for (uint i = 0; i < width; i++) {
+        uint channel = lane + 32 * i;
+        query[i] = channel < a.dim ? q[head * a.dim + channel] : 0.0f;
     }
-    float result = value / denom;
-    out[i] = a.bf16 ? ergo_bf16(result) : result;
+    float max_score = -INFINITY, denominator = 0.0f;
+    for (uint t = first; t <= a.pos; t++) {
+        uint row = a.window ? t % a.capacity : t;
+        uint offset = (row * a.kv_heads + kv) * a.dim;
+        float partial = 0.0f;
+        for (uint i = 0; i < width; i++) {
+            uint channel = lane + 32 * i;
+            if (channel < a.dim)
+                partial += query[i] * ergo_cache_at(kc, offset + channel, a.bf16);
+        }
+        float score = simd_sum(partial) * rsqrt(float(a.dim));
+        float next = max(max_score, score);
+        float previous = exp(max_score - next), weight = exp(score - next);
+        denominator = denominator * previous + weight;
+        for (uint i = 0; i < width; i++) {
+            uint channel = lane + 32 * i;
+            if (channel < a.dim)
+                values[i] = values[i] * previous +
+                            weight * ergo_cache_at(vc, offset + channel, a.bf16);
+        }
+        max_score = next;
+    }
+    for (uint i = 0; i < width; i++) {
+        uint channel = lane + 32 * i;
+        if (channel < a.dim) {
+            float result = values[i] / denominator;
+            out[head * a.dim + channel] = a.bf16 ? ergo_bf16(result) : result;
+        }
+    }
 }

@@ -89,8 +89,8 @@ int ds4_gpu_ergo_attention(ds4_gpu_tensor *out,const ds4_gpu_tensor *qkv,
     enc=ds4_gpu_compute_encoder(cb);
     [enc setComputePipelineState:attn]; [enc setBytes:&args length:sizeof(args) atIndex:0];
     ergo_bind(enc,q,1);ergo_bind(enc,kc,2);ergo_bind(enc,vc,3);ergo_bind(enc,out,4);
-    count=heads*dim;
-    [enc dispatchThreads:MTLSizeMake(count,1,1) threadsPerThreadgroup:MTLSizeMake(MIN(count,256u),1,1)];
+    [enc dispatchThreadgroups:MTLSizeMake(heads, 1, 1)
+        threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
     ds4_gpu_end_compute_encoder(cb,enc);
     return ds4_gpu_finish_command_buffer(cb,owned,"Ergo GQA attention");
 }

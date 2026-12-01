@@ -282,11 +282,43 @@ static void check_bf16_kv(void) {
     puts("Ergo BF16 KV uses two bytes per value: PASS");
 }
 
+static void check_full_attention_window(uint32_t window, uint32_t position) {
+    enum { dim = 128, heads = 2 };
+    uint32_t capacity = window ? window : position + 1;
+    uint32_t first = position + 1 - capacity;
+    float *values = calloc((size_t)capacity * dim, sizeof(*values));
+    CHECK(values);
+    for (uint32_t pos = first; pos < position; pos++)
+        for (unsigned j = 0; j < dim; j++)
+            values[(pos % capacity) * dim + j] = (float)(pos + j);
+    float qkv[(heads + 2) * dim] = {0}, scale[dim], result[heads * dim];
+    for (unsigned j = 0; j < dim; j++) {
+        scale[j] = 1.0f;
+        qkv[(heads + 1) * dim + j] = (float)(position + j);
+    }
+    ds4_gpu_tensor *input = alloc((heads + 2) * dim), *norm = alloc(dim);
+    ds4_gpu_tensor *query = alloc(heads * dim), *output = alloc(heads * dim);
+    ds4_gpu_tensor *key = alloc(capacity * dim), *value = alloc(capacity * dim);
+    CHECK(ds4_gpu_tensor_write(input, 0, qkv, sizeof(qkv)));
+    CHECK(ds4_gpu_tensor_write(norm, 0, scale, sizeof(scale)));
+    CHECK(ds4_gpu_tensor_fill_f32(key, 0, (uint64_t)capacity * dim));
+    CHECK(ds4_gpu_tensor_write(value, 0, values, (uint64_t)capacity * dim * sizeof(float)));
+    CHECK(ds4_gpu_ergo_attention(output, input, norm, norm, query, key, value,
+                                 heads, 1, dim, position, capacity, window, 1e-12f, 1e6f, false));
+    CHECK(ds4_gpu_tensor_read(output, 0, result, sizeof(result)));
+    for (unsigned j = 0; j < heads * dim; j++)
+        CHECK(result[j] == (float)(first + position) * 0.5f + (float)(j % dim));
+    free(values);
+    printf("Ergo aligned GQA window=%u position=%u: PASS\n", window, position);
+}
+
 int main(int argc,char **argv) {
     if(argc==3 && !strcmp(argv[1],"--expert")) { real_expert(argv[2]);return 0; }
     CHECK(argc==1);
     check_bf16_rounding();
     check_bf16_kv();
+    check_full_attention_window(512, 758);
+    check_full_attention_window(0, 2047);
 
     float x[]={-2,-0.25f,0,3},got[4]; ds4_gpu_tensor *a=alloc(4),*b=alloc(4);
     CHECK(ds4_gpu_tensor_write(a,0,x,sizeof(x)));
