@@ -73983,6 +73983,7 @@ static int ds4_engine_open_internal(ds4_engine **out,
         }
         e->ergo_checkpoint = ds4_ergo_checkpoint_open(opt->model_path, err, sizeof(err));
         if (!e->ergo_checkpoint ||
+            !ds4_ergo_checkpoint_validate_config(e->ergo_checkpoint, err, sizeof(err)) ||
             !ds4_ergo_weights_bind(e->ergo_checkpoint, &e->ergo_weights, err, sizeof(err))) {
             fprintf(stderr, "ds4: %s\n", err);
             ds4_engine_close(e);

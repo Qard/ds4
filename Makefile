@@ -1624,7 +1624,7 @@ ifeq ($(UNAME_S),Darwin)
 tests/test_ergo_metal: tests/test_ergo_metal.c ds4_ergo_gpu.h $(CORE_OBJS)
 	$(CC) $(filter-out -ffast-math,$(CFLAGS)) -I. -o $@ $< $(CORE_OBJS) $(METAL_LDLIBS)
 
-ds4_ergo_checkpoint.o: ds4_ergo_checkpoint.m ds4_ergo_checkpoint.h
+ds4_ergo_checkpoint.o: ds4_ergo_checkpoint.m ds4_ergo_checkpoint.h ds4_ergo_weights.h
 	$(CC) $(OBJCFLAGS) -c -o $@ $<
 
 ds4_ergo_cache.o: ds4_ergo_cache.c ds4_ergo_cache.h ds4_ergo_checkpoint.h

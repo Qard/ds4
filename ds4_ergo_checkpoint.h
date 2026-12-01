@@ -21,6 +21,9 @@ typedef struct {
 
 ds4_ergo_checkpoint *ds4_ergo_checkpoint_open(const char *directory,
                                              char *err, size_t errlen);
+/* Validate the released model semantics before creating a decoder. */
+bool ds4_ergo_checkpoint_validate_config(const ds4_ergo_checkpoint *checkpoint,
+                                         char *err, size_t errlen);
 void ds4_ergo_checkpoint_close(ds4_ergo_checkpoint *checkpoint);
 bool ds4_ergo_checkpoint_tensor(const ds4_ergo_checkpoint *checkpoint,
                                 const char *name, ds4_ergo_tensor *out);

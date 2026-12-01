@@ -19,6 +19,9 @@ with tempfile.TemporaryDirectory() as tmp:
     path = root / "model.safetensors"
     prefix = struct.pack("<Q", len(header)) + header
     path.write_bytes(prefix + b"12345678" + bytes([0x21] * 16 + [0x43] * 16 + [127, 129]))
+    cli = subprocess.run([sys.argv[2], "-m", tmp, "--inspect"],
+                         capture_output=True, text=True)
+    assert cli.returncode != 0 and "Ergo: incompatible config field " in cli.stderr, cli
     subprocess.run([sys.argv[1], tmp], check=True)
     path.write_bytes(prefix + b"1234")
     broken = subprocess.run([sys.argv[1], tmp], capture_output=True, text=True)

@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #include "ds4_ergo_checkpoint.h"
+#include "ds4_ergo_weights.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -12,6 +13,7 @@
 struct ds4_ergo_checkpoint {
     CFMutableDictionaryRef tensors;
     CFMutableArrayRef files;
+    CFDictionaryRef config;
 };
 
 bool ds4_ergo_tensor_read(const ds4_ergo_tensor *tensor, uint64_t offset,
@@ -105,6 +107,7 @@ void ds4_ergo_checkpoint_close(ds4_ergo_checkpoint *checkpoint) {
     NSArray *files = CFBridgingRelease(checkpoint->files);
     for (NSNumber *fd in files) close(fd.intValue);
     CFRelease(checkpoint->tensors);
+    if (checkpoint->config) CFRelease(checkpoint->config);
     free(checkpoint);
 }
 
@@ -115,6 +118,7 @@ static bool load_index(ds4_ergo_checkpoint *model, NSString *root, NSString *__s
         *problem = @"expected an Ergo config.json";
         return false;
     }
+    model->config = CFBridgingRetain(config);
     NSDictionary *index = object_json([NSData dataWithContentsOfFile:
         [root stringByAppendingPathComponent:@"model.safetensors.index.json"]]);
     NSDictionary *weights = index[@"weight_map"];
@@ -189,6 +193,57 @@ ds4_ergo_checkpoint *ds4_ergo_checkpoint_open(const char *directory,
         snprintf(err, errlen, "Ergo: %s", problem.UTF8String);
         ds4_ergo_checkpoint_close(model);
         return NULL;
+    }
+}
+
+bool ds4_ergo_checkpoint_validate_config(const ds4_ergo_checkpoint *checkpoint,
+                                         char *err, size_t errlen) {
+    if (!checkpoint || !checkpoint->config) return false;
+    @autoreleasepool {
+        NSDictionary *config = (__bridge NSDictionary *)checkpoint->config;
+        NSDictionary *required = @{
+            @"hidden_size": @(DS4_ERGO_HIDDEN),
+            @"vocab_size": @(DS4_ERGO_VOCAB),
+            @"num_hidden_layers": @(DS4_ERGO_LAYERS),
+            @"num_attention_heads": @(DS4_ERGO_HEADS),
+            @"num_key_value_heads": @(DS4_ERGO_KV_HEADS),
+            @"head_dim": @(DS4_ERGO_HEAD_DIM),
+            @"local_attention_window": @(DS4_ERGO_WINDOW),
+            @"global_attention_every_n_layers": @4,
+            @"global_attention_scale": NSNull.null,
+            @"max_position_embeddings": @1048576,
+            @"rope_theta": @1000000,
+            @"rms_norm_eps": @1e-12,
+            @"num_dense_blocks": @1,
+            @"first_dense_intermediate_size": @(DS4_ERGO_DENSE),
+            @"shared_intermediate_size": @(DS4_ERGO_SHARED),
+            @"moe_intermediate_size": @(DS4_ERGO_INTERMEDIATE),
+            @"moe_latent_size": @0,
+            @"num_experts": @(DS4_ERGO_EXPERTS),
+            @"num_experts_per_tok": @(DS4_ERGO_TOP_K),
+            @"moe_expert_output_rms_norm": @YES,
+            @"moe_routing_method": @"sigmoid_topk",
+            @"moe_load_balance_strategy": @"deepseek",
+            @"moe_routed_scaling_factor": @2.8284271247461903,
+            @"tie_word_embeddings": @NO,
+            @"source_tp_size": @1,
+            @"torch_dtype": @"bfloat16",
+            @"bos_token_id": @2,
+            @"eos_token_id": @1
+        };
+        for (NSString *key in required) {
+            if (![required[key] isEqual:config[key]]) {
+                snprintf(err, errlen, "Ergo: incompatible config field %s", key.UTF8String);
+                return false;
+            }
+        }
+        id quantization = config[@"quantization_config"];
+        if (![quantization isKindOfClass:NSDictionary.class] ||
+            ![@"mxfp4" isEqual:quantization[@"quant_method"]]) {
+            snprintf(err, errlen, "Ergo: expected MXFP4 checkpoint quantization");
+            return false;
+        }
+        return true;
     }
 }
 
