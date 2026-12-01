@@ -37,21 +37,28 @@ bool ds4_ergo_plan_memory(uint64_t physical, uint64_t metal_limit,
  * already has 32-byte tensor extents, so the binding's byte total is exact. */
 static bool load_tensor(ds4_ergo_resident *resident, uint64_t *cursor,
                         const ds4_ergo_tensor *tensor, uint64_t *offset,
-                        uint64_t *largest, bool transpose_router) {
+                        uint64_t *largest, bool transpose) {
     if (*cursor % 32 || tensor->bytes % 32 ||
         *cursor > resident->bytes || tensor->bytes > resident->bytes - *cursor)
         return false;
     void *destination = (unsigned char *)resident->arena + *cursor;
-    if (transpose_router) {
+    if (transpose) {
         uint16_t *source = malloc(tensor->bytes);
         if (!source) return false;
         bool ok = ds4_ergo_tensor_read(tensor, 0, source, tensor->bytes);
         if (ok) {
             uint16_t *target = destination;
-            for (uint64_t row = 0; row < tensor->shape[0]; row++)
-                for (uint64_t col = 0; col < tensor->shape[1]; col++)
-                    target[col * tensor->shape[0] + row] =
-                        source[row * tensor->shape[1] + col];
+            const uint64_t rows = tensor->shape[0], cols = tensor->shape[1];
+            const uint64_t tile = 32;
+            for (uint64_t r = 0; r < rows; r += tile) {
+                const uint64_t row_end = r + tile < rows ? r + tile : rows;
+                for (uint64_t c = 0; c < cols; c += tile) {
+                    const uint64_t col_end = c + tile < cols ? c + tile : cols;
+                    for (uint64_t col = c; col < col_end; col++)
+                        for (uint64_t row = r; row < row_end; row++)
+                            target[col * rows + row] = source[row * cols + col];
+                }
+            }
         }
         free(source);
         if (!ok) return false;
@@ -119,8 +126,9 @@ bool ds4_ergo_resident_load(const ds4_ergo_weights *weights,
         COPY(ffn_norm);
         COPY(post_ffn_norm);
         COPY(ffn_gate);
-        COPY(up);
-        COPY(down);
+        /* Routed layers store the shared MLP matrices in input-major order. */
+        LOAD(source->up, target->up, layer != 0);
+        LOAD(source->down, target->down, layer != 0);
         if (layer) {
             COPY(shared_norm);
             COPY(expert_norm);

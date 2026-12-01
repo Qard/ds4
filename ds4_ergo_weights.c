@@ -55,8 +55,8 @@ bool ds4_ergo_weights_bind(const ds4_ergo_checkpoint *checkpoint,
             MATRIX(w->down, "feed_forward.down.weight", hidden, DS4_ERGO_DENSE);
             continue;
         }
-        MATRIX(w->up, "feed_forward.shared_up_proj", DS4_ERGO_SHARED, hidden);
-        MATRIX(w->down, "feed_forward.shared_down_proj", hidden, DS4_ERGO_SHARED);
+        MATRIX(w->up, "feed_forward.shared_up_proj", hidden, DS4_ERGO_SHARED);
+        MATRIX(w->down, "feed_forward.shared_down_proj", DS4_ERGO_SHARED, hidden);
         VECTOR(w->shared_norm, "feed_forward.shared_expert_output_norm.scale", hidden);
         BIND(w->expert_norm, "feed_forward.expert_output_norm.scale", DS4_ERGO_F32, 2, experts, hidden, 0);
         /* Native router is input-major, unlike the other dense matrices. */
