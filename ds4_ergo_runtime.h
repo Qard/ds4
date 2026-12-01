@@ -29,4 +29,14 @@ bool ds4_ergo_resident_load(const ds4_ergo_weights *weights,
                             ds4_ergo_resident *out, char *err, size_t errlen);
 /* Release after the engine has stopped and destroyed its Metal views. */
 void ds4_ergo_resident_free(ds4_ergo_resident *resident);
+
+typedef struct ds4_ergo_decoder ds4_ergo_decoder;
+ds4_ergo_decoder *ds4_ergo_decoder_create(const ds4_ergo_weights *weights,
+    const ds4_ergo_resident *resident, const ds4_ergo_memory_plan *memory,
+    uint32_t context, char *err, size_t errlen);
+void ds4_ergo_decoder_free(ds4_ergo_decoder *decoder);
+void ds4_ergo_decoder_reset(ds4_ergo_decoder *decoder);
+/* A failed forward invalidates KV until reset. */
+bool ds4_ergo_decoder_eval(ds4_ergo_decoder *decoder, uint32_t token,
+                           float *logits, char *err, size_t errlen);
 #endif

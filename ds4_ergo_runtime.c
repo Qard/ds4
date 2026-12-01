@@ -127,3 +127,231 @@ fail:
     ds4_ergo_resident_free(&resident);
     return false;
 }
+
+struct ds4_ergo_decoder {
+    const ds4_ergo_weights *weights;
+    const ds4_ergo_resident *resident;
+    ds4_ergo_cache *cache;
+    void *arena;
+    uint64_t arena_bytes;
+    ds4_gpu_tensor *k[DS4_ERGO_LAYERS], *v[DS4_ERGO_LAYERS];
+    ds4_gpu_tensor *state, *norm, *branch, *mixed, *qkv, *q, *attention;
+    ds4_gpu_tensor *mid, *expert_raw, *router, *ids, *probabilities;
+    ds4_gpu_tensor *route_weights, *routes, *route[DS4_ERGO_TOP_K + 1];
+    ds4_gpu_tensor *logits;
+    uint32_t context, position;
+    bool failed;
+};
+
+static uint32_t ergo_capacity(uint32_t layer, uint32_t context) {
+    return (layer + 1) % 4 == 0 || context < DS4_ERGO_WINDOW ?
+           context : DS4_ERGO_WINDOW;
+}
+
+void ds4_ergo_decoder_free(ds4_ergo_decoder *d) {
+    if (!d) return;
+    ds4_gpu_synchronize();
+    for (unsigned i = 0; i < DS4_ERGO_LAYERS; i++) {
+        ds4_gpu_tensor_free(d->k[i]);
+        ds4_gpu_tensor_free(d->v[i]);
+    }
+    for (unsigned i = 0; i <= DS4_ERGO_TOP_K; i++) ds4_gpu_tensor_free(d->route[i]);
+    ds4_gpu_tensor *scratch[] = {
+        d->state, d->norm, d->branch, d->mixed, d->qkv, d->q, d->attention,
+        d->mid, d->expert_raw, d->router, d->ids, d->probabilities,
+        d->route_weights, d->routes, d->logits
+    };
+    for (size_t i = 0; i < sizeof(scratch) / sizeof(scratch[0]); i++)
+        ds4_gpu_tensor_free(scratch[i]);
+    ds4_ergo_cache_free(d->cache);
+    if (d->arena && d->arena != MAP_FAILED) {
+        /* The engine owns one decoder and tears down Metal before unmapping
+         * the model and expert arenas. */
+        ds4_gpu_cleanup();
+        munmap(d->arena, d->arena_bytes);
+    }
+    free(d);
+}
+
+ds4_ergo_decoder *ds4_ergo_decoder_create(const ds4_ergo_weights *weights,
+    const ds4_ergo_resident *resident, const ds4_ergo_memory_plan *memory,
+    uint32_t context, char *err, size_t errlen) {
+    const uint64_t matrix = (uint64_t)DS4_ERGO_HIDDEN * DS4_ERGO_INTERMEDIATE / 32 * 17;
+    if (!weights || !resident || !memory || !context || !memory->expert_arena) {
+        snprintf(err, errlen, "Ergo: invalid decoder memory plan");
+        return NULL;
+    }
+    ds4_ergo_decoder *d = calloc(1, sizeof(*d));
+    if (!d) return NULL;
+    d->weights = weights;
+    d->resident = resident;
+    d->context = context;
+    d->arena_bytes = memory->expert_arena;
+    d->arena = mmap(NULL, d->arena_bytes, PROT_READ | PROT_WRITE,
+                    MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (d->arena == MAP_FAILED) goto fail;
+    d->cache = ds4_ergo_cache_create(d->arena, d->arena_bytes, matrix);
+    if (!d->cache) goto fail;
+    for (unsigned i = 0; i < DS4_ERGO_LAYERS; i++) {
+        uint64_t bytes = (uint64_t)ergo_capacity(i, context) *
+                         DS4_ERGO_KV_HEADS * DS4_ERGO_HEAD_DIM * sizeof(float);
+        d->k[i] = ds4_gpu_tensor_alloc(bytes);
+        d->v[i] = ds4_gpu_tensor_alloc(bytes);
+        if (!d->k[i] || !d->v[i]) goto fail;
+    }
+#define ALLOC(field, elements) do { \
+    d->field = ds4_gpu_tensor_alloc((uint64_t)(elements) * sizeof(float)); \
+    if (!d->field) goto fail; \
+} while (0)
+    ALLOC(state, DS4_ERGO_HIDDEN);
+    ALLOC(norm, DS4_ERGO_HIDDEN);
+    ALLOC(branch, DS4_ERGO_HIDDEN);
+    ALLOC(mixed, DS4_ERGO_HIDDEN);
+    ALLOC(qkv, (DS4_ERGO_HEADS + 2 * DS4_ERGO_KV_HEADS) * DS4_ERGO_HEAD_DIM);
+    ALLOC(q, DS4_ERGO_HIDDEN);
+    ALLOC(attention, DS4_ERGO_HIDDEN);
+    ALLOC(mid, DS4_ERGO_DENSE);
+    ALLOC(expert_raw, DS4_ERGO_HIDDEN);
+    ALLOC(router, DS4_ERGO_EXPERTS);
+    ALLOC(ids, DS4_ERGO_TOP_K);
+    ALLOC(probabilities, DS4_ERGO_EXPERTS);
+    ALLOC(route_weights, DS4_ERGO_TOP_K + 1);
+    ALLOC(routes, DS4_ERGO_HIDDEN * (DS4_ERGO_TOP_K + 1));
+    ALLOC(logits, DS4_ERGO_VOCAB);
+#undef ALLOC
+    for (unsigned i = 0; i <= DS4_ERGO_TOP_K; i++) {
+        uint64_t bytes = DS4_ERGO_HIDDEN * sizeof(float);
+        d->route[i] = ds4_gpu_tensor_view(d->routes, bytes * i, bytes);
+        if (!d->route[i]) goto fail;
+    }
+    if (!ds4_gpu_set_model_map_range(d->arena, d->arena_bytes, 0,
+                                     d->arena_bytes, matrix)) goto fail;
+    return d;
+fail:
+    snprintf(err, errlen, "Ergo: cannot allocate decoder buffers");
+    ds4_ergo_decoder_free(d);
+    return NULL;
+}
+
+void ds4_ergo_decoder_reset(ds4_ergo_decoder *d) {
+    if (!d) return;
+    d->position = 0;
+    d->failed = false;
+}
+
+static bool ergo_norm(ds4_ergo_decoder *d, ds4_gpu_tensor *output,
+                       const ds4_gpu_tensor *input, uint64_t offset) {
+    return ds4_gpu_rms_norm_weight_tensor(output, input, d->resident->arena,
+        d->resident->bytes, offset, DS4_ERGO_HIDDEN, 1e-12f);
+}
+
+static bool ergo_mat(ds4_ergo_decoder *d, ds4_gpu_tensor *output,
+    const ds4_gpu_tensor *input, uint64_t offset, uint32_t cols, uint32_t rows) {
+    const uint32_t bf16 = 30;
+    return ds4_gpu_qwen4_multi_gemv_tensor(input, 1, cols, 1, &output,
+        d->resident->arena, d->resident->bytes, &offset, &bf16, &rows);
+}
+
+static ds4_gpu_tensor *ergo_small_weight(ds4_ergo_decoder *d, uint64_t offset,
+                                         uint32_t count) {
+    uint64_t bytes = (uint64_t)count * sizeof(float);
+    ds4_gpu_tensor *t = ds4_gpu_tensor_alloc(bytes);
+    if (t && ds4_gpu_tensor_write(t, 0,
+            (const char *)d->resident->arena + offset, bytes)) return t;
+    ds4_gpu_tensor_free(t);
+    return NULL;
+}
+
+static bool ergo_attention_step(ds4_ergo_decoder *d, unsigned layer) {
+    const ds4_ergo_resident_layer *w = &d->resident->layers[layer];
+    const uint32_t hidden = DS4_ERGO_HIDDEN;
+    const uint32_t qkv = (DS4_ERGO_HEADS + 2 * DS4_ERGO_KV_HEADS) * DS4_ERGO_HEAD_DIM;
+    const bool local = (layer + 1) % 4 != 0;
+    uint32_t capacity = ergo_capacity(layer, d->context);
+    ds4_gpu_tensor *qn = ergo_small_weight(d, w->query_norm, DS4_ERGO_HEAD_DIM);
+    ds4_gpu_tensor *kn = ergo_small_weight(d, w->key_norm, DS4_ERGO_HEAD_DIM);
+    bool ok = qn && kn && ergo_norm(d, d->norm, d->state, w->attention_norm) &&
+        ergo_mat(d, d->qkv, d->norm, w->qkv, hidden, qkv) &&
+        ds4_gpu_ergo_attention(d->attention, d->qkv, qn, kn, d->q,
+            d->k[layer], d->v[layer], DS4_ERGO_HEADS, DS4_ERGO_KV_HEADS,
+            DS4_ERGO_HEAD_DIM, d->position, capacity, local ? capacity : 0,
+            1e-12f, 1e6f) &&
+        ergo_mat(d, d->branch, d->attention, w->attention_output, hidden, hidden);
+    ds4_gpu_tensor_free(qn);
+    ds4_gpu_tensor_free(kn);
+    return ok;
+}
+
+static bool ergo_residual_step(ds4_ergo_decoder *d, uint64_t norm, uint64_t gate) {
+    ds4_gpu_tensor *g = ergo_small_weight(d, gate, DS4_ERGO_HIDDEN);
+    bool ok = g && ergo_norm(d, d->norm, d->branch, norm) &&
+        ds4_gpu_ergo_residual(d->mixed, d->norm, d->state, g, DS4_ERGO_HIDDEN);
+    ds4_gpu_tensor_free(g);
+    if (ok) {
+        ds4_gpu_tensor *previous = d->state;
+        d->state = d->mixed;
+        d->mixed = previous;
+    }
+    return ok;
+}
+
+static bool ergo_ffn_step(ds4_ergo_decoder *d, unsigned layer) {
+    const ds4_ergo_resident_layer *w = &d->resident->layers[layer];
+    const uint32_t hidden = DS4_ERGO_HIDDEN;
+    uint32_t width = layer ? DS4_ERGO_SHARED : DS4_ERGO_DENSE;
+    if (!ergo_norm(d, d->norm, d->state, w->ffn_norm) ||
+        !ergo_mat(d, d->mid, d->norm, w->up, hidden, width) ||
+        !ds4_gpu_ergo_relu2(d->mid, d->mid, width) ||
+        !ergo_mat(d, d->branch, d->mid, w->down, width, hidden)) return false;
+    if (!layer) return true;
+    const float shared_weight = 1.0f;
+    if (!ergo_norm(d, d->route[DS4_ERGO_TOP_K], d->branch, w->shared_norm) ||
+        !ergo_mat(d, d->router, d->norm, w->router, hidden, DS4_ERGO_EXPERTS) ||
+        !ds4_gpu_glm_router_select_tensor(d->ids, d->route_weights, d->probabilities,
+            d->resident->arena, d->resident->bytes, w->router_bias, d->router,
+            DS4_ERGO_EXPERTS, DS4_ERGO_TOP_K, 2.8284271247461903f) ||
+        !ds4_gpu_tensor_write(d->route_weights, DS4_ERGO_TOP_K * sizeof(float),
+                              &shared_weight, sizeof(shared_weight))) return false;
+    uint32_t ids[DS4_ERGO_TOP_K];
+    if (!ds4_gpu_tensor_read(d->ids, 0, ids, sizeof(ids))) return false;
+    for (unsigned i = 0; i < DS4_ERGO_TOP_K; i++) {
+        if (ids[i] >= DS4_ERGO_EXPERTS ||
+            !ds4_gpu_ergo_cached_expert(d->cache, d->arena, d->arena_bytes,
+                &d->weights->layers[layer].experts, layer, ids[i], hidden,
+                DS4_ERGO_INTERMEDIATE, d->norm, d->mid, d->expert_raw) ||
+            !ergo_norm(d, d->route[i], d->expert_raw,
+                w->expert_norm + (uint64_t)ids[i] * hidden * sizeof(float))) return false;
+    }
+    return ds4_gpu_hc_weighted_sum_tensor(d->branch, d->routes, d->route_weights,
+                                          hidden, DS4_ERGO_TOP_K + 1);
+}
+
+bool ds4_ergo_decoder_eval(ds4_ergo_decoder *d, uint32_t token,
+                           float *logits, char *err, size_t errlen) {
+    if (!d || d->failed || token >= DS4_ERGO_VOCAB || d->position >= d->context) {
+        snprintf(err, errlen, "Ergo: invalid token, exhausted context, or invalid KV state");
+        return false;
+    }
+    const uint64_t row = DS4_ERGO_HIDDEN * sizeof(float);
+    const char *embedding = (const char *)d->resident->arena + d->resident->embedding;
+    unsigned layer = 0;
+    if (!ds4_gpu_tensor_write(d->state, 0, embedding + token * row, row)) goto fail;
+    for (; layer < DS4_ERGO_LAYERS; layer++) {
+        const ds4_ergo_resident_layer *w = &d->resident->layers[layer];
+        if (!ergo_attention_step(d, layer) ||
+            !ergo_residual_step(d, w->post_attention_norm, w->attention_gate) ||
+            !ergo_ffn_step(d, layer) ||
+            !ergo_residual_step(d, w->post_ffn_norm, w->ffn_gate)) goto fail;
+    }
+    if (logits && (!ergo_norm(d, d->norm, d->state, d->resident->output_norm) ||
+        !ergo_mat(d, d->logits, d->norm, d->resident->output,
+                   DS4_ERGO_HIDDEN, DS4_ERGO_VOCAB) ||
+        !ds4_gpu_tensor_read(d->logits, 0, logits, DS4_ERGO_VOCAB * sizeof(float)))) goto fail;
+    d->position++;
+    return true;
+fail:
+    d->failed = true;
+    snprintf(err, errlen, "Ergo: Metal forward failed at position %u, layer %u",
+             d->position, layer);
+    return false;
+}
