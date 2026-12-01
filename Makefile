@@ -26,7 +26,7 @@ DS4_DSPARK_SUPPORT ?= gguf/DeepSeek-V4-Flash-DSpark-support-0731.gguf
 
 ifeq ($(UNAME_S),Darwin)
 METAL_LDLIBS := $(LDLIBS) -framework Foundation -framework Metal
-CORE_OBJS = ds4.o ds4_image.o ds4_distributed.o ds4_tp.o ds4_ssd.o ds4_metal.o ds4_ergo_checkpoint.o ds4_ergo_cache.o ds4_ergo_weights.o ds4_ergo_runtime.o ds4_layer_pack.o ds4_engram.o
+CORE_OBJS = ds4.o ds4_image.o ds4_distributed.o ds4_tp.o ds4_ssd.o ds4_metal.o ds4_ergo_checkpoint.o ds4_ergo_cache.o ds4_ergo_weights.o ds4_ergo_runtime.o ds4_ergo_tokenizer.o ds4_layer_pack.o ds4_engram.o
 CPU_CORE_OBJS = ds4_cpu.o ds4_image.o ds4_distributed.o ds4_tp.o ds4_ssd.o ds4_layer_pack.o
 else
 CFLAGS += -D_GNU_SOURCE -fno-finite-math-only
@@ -855,7 +855,7 @@ test-qwen4-cuda: tests/test_qwen4_cuda
 	./tests/test_qwen4_cuda
 endif
 
-ds4.o: ds4.c ds4.h ds4_ergo_runtime.h ds4_ergo_weights.h ds4_ssd.h ds4_distributed.h ds4_gpu.h ds4_gpu_copy.h ds4_gpu_tp.h ds4_deepseek41_gpu.h ds4_deepseek41_dspark.h ds4_linux_memory.h ds4_engram.h
+ds4.o: ds4.c ds4.h ds4_ergo_runtime.h ds4_ergo_weights.h ds4_ergo_tokenizer.h ds4_ssd.h ds4_distributed.h ds4_gpu.h ds4_gpu_copy.h ds4_gpu_tp.h ds4_deepseek41_gpu.h ds4_deepseek41_dspark.h ds4_linux_memory.h ds4_engram.h
 	$(CC) $(CFLAGS) -c -o $@ ds4.c
 
 ds4_image.o: ds4_image.c ds4_image.h third_party/iris/jpeg.h third_party/iris/png.h
@@ -1540,7 +1540,7 @@ clean:
 	rm -f tests/test_qwen4_resident_arithmetic
 	rm -f tests/test_qwen4_ple_prefetch
 	rm -f tests/test_web_recovery
-	rm -f tests/test_ergo_metal tests/test_ergo_checkpoint tests/ergo_ssd_probe
+	rm -f tests/test_ergo_metal tests/test_ergo_tokenizer tests/test_ergo_checkpoint tests/ergo_ssd_probe
 	rm -f tests/test_metal_ssd_experts
 	rm -f tests/test_metal_ssd_reuse
 	rm -f tests/test_metal_command_memory
@@ -1635,6 +1635,12 @@ ds4_ergo_weights.o: ds4_ergo_weights.c ds4_ergo_weights.h ds4_ergo_gpu.h ds4_erg
 
 ds4_ergo_runtime.o: ds4_ergo_runtime.c ds4_ergo_runtime.h ds4_ergo_weights.h
 	$(CC) $(CFLAGS) -c -o $@ $<
+
+ds4_ergo_tokenizer.o: ds4_ergo_tokenizer.m ds4_ergo_tokenizer.h ds4.h
+	$(CC) $(OBJCFLAGS) -c -o $@ $<
+
+tests/test_ergo_tokenizer: tests/test_ergo_tokenizer.c ds4_ergo_tokenizer.h $(CORE_OBJS)
+	$(CC) $(CFLAGS) -I. -o $@ $< $(CORE_OBJS) $(METAL_LDLIBS)
 
 tests/test_ergo_checkpoint: tests/test_ergo_checkpoint.c ds4_ergo_runtime.h $(CORE_OBJS)
 	$(CC) $(CFLAGS) -I. -o $@ $< $(CORE_OBJS) $(METAL_LDLIBS)

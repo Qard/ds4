@@ -138,3 +138,4 @@ tests/test_ergo_metal
 tests/ergo_ssd_probe
 
 /tests/test_ergo_checkpoint
+/tests/test_ergo_tokenizer

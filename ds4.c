@@ -44,6 +44,7 @@
 #include "ds4.h"
 #if defined(__APPLE__) && !defined(DS4_NO_GPU)
 #include "ds4_ergo_runtime.h"
+#include "ds4_ergo_tokenizer.h"
 #endif
 #include "ds4_tool_text.h"
 #include "ds4_distributed.h"
@@ -44538,6 +44539,7 @@ struct ds4_engine {
 #if defined(__APPLE__) && !defined(DS4_NO_GPU)
     bool ergo_session_live;
     ds4_ergo_checkpoint *ergo_checkpoint;
+    ds4_ergo_tokenizer *ergo_tokenizer;
     ds4_ergo_weights ergo_weights;
     ds4_ergo_resident ergo_resident;
 #endif
@@ -45887,6 +45889,12 @@ static void encode_chat_prompt(
 }
 
 void ds4_tokenize_text(ds4_engine *e, const char *text, ds4_tokens *out) {
+#if defined(__APPLE__) && !defined(DS4_NO_GPU)
+    if (e->ergo) {
+        ds4_ergo_tokenize(e->ergo_tokenizer, text, out);
+        return;
+    }
+#endif
     bpe_tokenize_text(&e->vocab, text ? text : "", out);
 }
 
@@ -45965,10 +45973,19 @@ static void tokenize_rendered_chat_vocab(const ds4_vocab *vocab, const char *tex
 }
 
 void ds4_tokenize_rendered_chat(ds4_engine *e, const char *text, ds4_tokens *out) {
+#if defined(__APPLE__) && !defined(DS4_NO_GPU)
+    if (e->ergo) {
+        ds4_ergo_tokenize(e->ergo_tokenizer, text, out);
+        return;
+    }
+#endif
     tokenize_rendered_chat_vocab(&e->vocab, text, out);
 }
 
 void ds4_chat_begin(ds4_engine *e, ds4_tokens *tokens) {
+#if defined(__APPLE__) && !defined(DS4_NO_GPU)
+    if (e->ergo) return;
+#endif
     chat_push_bos_sequence(&e->vocab, tokens);
 }
 
@@ -45978,14 +45995,29 @@ void ds4_encode_chat_prompt(
         const char *prompt,
         ds4_think_mode think_mode,
         ds4_tokens *out) {
+    if (e->ergo) {
+        const char *default_system =
+            "You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. "
+            "Do not present yourself as a real human being; act as a helpful assistant.";
+        ds4_chat_append_message(e, out, "system", system ? system : default_system);
+        ds4_chat_append_message(e, out, "user", prompt ? prompt : "");
+        ds4_chat_append_assistant_prefix(e, out, think_mode);
+        return;
+    }
     encode_chat_prompt(&e->vocab, system, prompt ? prompt : "", think_mode, out);
 }
 
 void ds4_chat_append_max_effort_prefix(ds4_engine *e, ds4_tokens *tokens) {
+#if defined(__APPLE__) && !defined(DS4_NO_GPU)
+    if (e->ergo) return;
+#endif
     chat_push_think_prefix(&e->vocab, DS4_THINK_MAX, tokens);
 }
 
 void ds4_chat_append_think_prefix(ds4_engine *e, ds4_tokens *tokens, ds4_think_mode mode) {
+#if defined(__APPLE__) && !defined(DS4_NO_GPU)
+    if (e->ergo) return;
+#endif
     chat_push_think_prefix(&e->vocab, mode, tokens);
 }
 
@@ -46033,6 +46065,26 @@ static void bpe_tokenize_tool_response_text(ds4_vocab *vocab, const char *conten
 }
 
 void ds4_chat_append_message(ds4_engine *e, ds4_tokens *tokens, const char *role, const char *content) {
+#if defined(__APPLE__) && !defined(DS4_NO_GPU)
+    if (e->ergo) {
+        const char *label = "User";
+        bool assistant = !strcmp(role, "assistant");
+        if (!strcmp(role, "system") || !strcmp(role, "developer")) label = "System";
+        else if (assistant) label = "Assistant";
+        else if (!strcmp(role, "tool") || !strcmp(role, "function")) label = "CodeExecutor";
+        char prefix[32];
+        snprintf(prefix, sizeof(prefix), "%s%s", tokens->len ? "\n" : "", label);
+        ds4_ergo_tokenize(e->ergo_tokenizer, prefix, tokens);
+        token_vec_push(tokens, 7);
+        if (assistant) {
+            token_vec_push(tokens, 8);
+            token_vec_push(tokens, 9);
+        }
+        ds4_ergo_tokenize(e->ergo_tokenizer, content, tokens);
+        token_vec_push(tokens, 248);
+        return;
+    }
+#endif
     ds4_vocab *vocab = &e->vocab;
     if (!role) role = "user";
     if (!content) content = "";
@@ -46103,6 +46155,15 @@ void ds4_chat_append_message(ds4_engine *e, ds4_tokens *tokens, const char *role
 }
 
 void ds4_chat_append_assistant_prefix(ds4_engine *e, ds4_tokens *tokens, ds4_think_mode think_mode) {
+#if defined(__APPLE__) && !defined(DS4_NO_GPU)
+    if (e->ergo) {
+        ds4_ergo_tokenize(e->ergo_tokenizer, "\nAssistant", tokens);
+        token_vec_push(tokens, 7);
+        token_vec_push(tokens, 8);
+        if (!ds4_think_mode_enabled(think_mode)) token_vec_push(tokens, 9);
+        return;
+    }
+#endif
     if (ds4_model_is_qwen4()) {
         qwen4_chat_assistant_prefix(&e->vocab, think_mode, tokens);
         return;
@@ -46194,6 +46255,9 @@ static bool vocab_token_is_literal_special(ds4_str s) {
 }
 
 char *ds4_token_text(ds4_engine *e, int token, size_t *len) {
+#if defined(__APPLE__) && !defined(DS4_NO_GPU)
+    if (e->ergo) return ds4_ergo_token_text(e->ergo_tokenizer, token, len);
+#endif
     ds4_vocab *vocab = &e->vocab;
     if (token < 0 || token >= vocab->n_vocab) {
         if (len) *len = 0;
@@ -73928,6 +73992,12 @@ static int ds4_engine_open_internal(ds4_engine **out,
         e->ergo = true;
         e->ssd_streaming = true;
         if (!opt->inspect_only) {
+            e->ergo_tokenizer = ds4_ergo_tokenizer_open(opt->model_path, err, sizeof(err));
+            if (!e->ergo_tokenizer) {
+                fprintf(stderr, "ds4: %s\n", err);
+                ds4_engine_close(e);
+                return 1;
+            }
             ds4_ergo_memory_plan memory;
             const uint32_t context = opt->placement_ctx_hint > 0 ?
                                      (uint32_t)opt->placement_ctx_hint : 4096;
@@ -73946,8 +74016,13 @@ static int ds4_engine_open_internal(ds4_engine **out,
             }
             e->metal_ready = true;
         }
-        e->vocab.eos_id = 1;
+        e->vocab.eos_id = 248;
+        e->vocab.endoftext_id = 1;
         e->vocab.bos_id = 2;
+        e->vocab.think_start_id = 8;
+        e->vocab.think_end_id = 9;
+        e->vocab.tool_call_start_id = 10;
+        e->vocab.tool_call_end_id = 11;
         g_ds4_shape = DS4_SHAPE_FLASH;
         g_ds4_shape.name = "Amazon Ergo";
         g_ds4_shape.n_layer = DS4_ERGO_LAYERS;
@@ -76209,6 +76284,7 @@ void ds4_engine_close(ds4_engine *e) {
         ds4_gpu_cleanup();
         ds4_ergo_resident_free(&e->ergo_resident);
         ds4_ergo_checkpoint_close(e->ergo_checkpoint);
+        ds4_ergo_tokenizer_close(e->ergo_tokenizer);
     }
 #endif
     if (!e) return;
