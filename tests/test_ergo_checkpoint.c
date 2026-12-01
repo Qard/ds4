@@ -1,5 +1,6 @@
 #include "ds4_ergo_checkpoint.h"
 #include "ds4_ergo_cache.h"
+#include "ds4_ergo_weights.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -12,6 +13,9 @@ int main(int argc, char **argv) {
         fprintf(stderr, "%s\n", error);
         return 1;
     }
+    ds4_ergo_weights weights;
+    assert(!ds4_ergo_weights_bind(model, &weights, error, sizeof(error)));
+    assert(strstr(error, "tok_embeddings.weight"));
     ds4_ergo_tensor t;
     assert(ds4_ergo_checkpoint_tensor(model, "norm.weight", &t));
     assert(t.dtype == DS4_ERGO_F32 && t.rank == 1 && t.shape[0] == 2);
