@@ -11,7 +11,7 @@ int main(int argc, char **argv) {
     ds4_ergo_memory_plan plan;
     assert(ds4_ergo_plan_memory(128*gib, 120*gib, 48*gib, 32768, 8*gib, &plan));
     assert(plan.limit == 112*gib && plan.expert_arena <= 8*gib);
-    assert(plan.kv == ((uint64_t)16 * 32768 + 48 * 512) * 8192);
+    assert(plan.kv == ((uint64_t)16 * 32768 + 48 * 512) * 4096);
     assert(plan.weights + plan.kv + plan.scratch + plan.expert_arena <= plan.limit);
     assert(!ds4_ergo_plan_memory(128*gib, 50*gib, 48*gib, 32768, 0, &plan));
     assert(!ds4_ergo_plan_memory(128*gib, 120*gib, 48*gib, 0, 0, &plan));

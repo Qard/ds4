@@ -19,7 +19,7 @@ bool ds4_ergo_plan_memory(uint64_t physical, uint64_t metal_limit,
     const uint32_t local = context < DS4_ERGO_WINDOW ? context : DS4_ERGO_WINDOW;
     const uint64_t rows = (uint64_t)(DS4_ERGO_LAYERS / 4) * context +
                           (DS4_ERGO_LAYERS * 3 / 4) * local;
-    const uint64_t kv = rows * 2 * DS4_ERGO_KV_HEADS * DS4_ERGO_HEAD_DIM * sizeof(float);
+    const uint64_t kv = rows * 2 * DS4_ERGO_KV_HEADS * DS4_ERGO_HEAD_DIM * sizeof(uint16_t);
     if (kv + scratch > limit || resident > limit - kv - scratch) return false;
     uint64_t available = limit - kv - scratch - resident;
     if (expert_limit && expert_limit < available) available = expert_limit;
@@ -194,7 +194,7 @@ ds4_ergo_decoder *ds4_ergo_decoder_create(const ds4_ergo_weights *weights,
     if (!d->cache) goto fail;
     for (unsigned i = 0; i < DS4_ERGO_LAYERS; i++) {
         uint64_t bytes = (uint64_t)ergo_capacity(i, context) *
-                         DS4_ERGO_KV_HEADS * DS4_ERGO_HEAD_DIM * sizeof(float);
+                         DS4_ERGO_KV_HEADS * DS4_ERGO_HEAD_DIM * sizeof(uint16_t);
         d->k[i] = ds4_gpu_tensor_alloc(bytes);
         d->v[i] = ds4_gpu_tensor_alloc(bytes);
         if (!d->k[i] || !d->v[i]) goto fail;
@@ -271,12 +271,15 @@ static bool ergo_attention_step(ds4_ergo_decoder *d, unsigned layer) {
     ds4_gpu_tensor *qn = ergo_small_weight(d, w->query_norm, DS4_ERGO_HEAD_DIM);
     ds4_gpu_tensor *kn = ergo_small_weight(d, w->key_norm, DS4_ERGO_HEAD_DIM);
     bool ok = qn && kn && ergo_norm(d, d->norm, d->state, w->attention_norm) &&
+        ds4_gpu_ergo_round_bf16(d->norm, hidden) &&
         ergo_mat(d, d->qkv, d->norm, w->qkv, hidden, qkv) &&
+        ds4_gpu_ergo_round_bf16(d->qkv, qkv) &&
         ds4_gpu_ergo_attention(d->attention, d->qkv, qn, kn, d->q,
             d->k[layer], d->v[layer], DS4_ERGO_HEADS, DS4_ERGO_KV_HEADS,
             DS4_ERGO_HEAD_DIM, d->position, capacity, local ? capacity : 0,
-            1e-12f, 1e6f) &&
-        ergo_mat(d, d->branch, d->attention, w->attention_output, hidden, hidden);
+            1e-12f, 1e6f, true) &&
+        ergo_mat(d, d->branch, d->attention, w->attention_output, hidden, hidden) &&
+        ds4_gpu_ergo_round_bf16(d->branch, hidden);
     ds4_gpu_tensor_free(qn);
     ds4_gpu_tensor_free(kn);
     return ok;
@@ -300,30 +303,38 @@ static bool ergo_ffn_step(ds4_ergo_decoder *d, unsigned layer) {
     const uint32_t hidden = DS4_ERGO_HIDDEN;
     uint32_t width = layer ? DS4_ERGO_SHARED : DS4_ERGO_DENSE;
     if (!ergo_norm(d, d->norm, d->state, w->ffn_norm) ||
+        !ds4_gpu_ergo_round_bf16(d->norm, hidden) ||
         !ergo_mat(d, d->mid, d->norm, w->up, hidden, width) ||
+        !ds4_gpu_ergo_round_bf16(d->mid, width) ||
         !ds4_gpu_ergo_relu2(d->mid, d->mid, width) ||
-        !ergo_mat(d, d->branch, d->mid, w->down, width, hidden)) return false;
+        !ds4_gpu_ergo_round_bf16(d->mid, width) ||
+        !ergo_mat(d, d->branch, d->mid, w->down, width, hidden) ||
+        !ds4_gpu_ergo_round_bf16(d->branch, hidden)) return false;
     if (!layer) return true;
-    const float shared_weight = 1.0f;
     if (!ergo_norm(d, d->route[DS4_ERGO_TOP_K], d->branch, w->shared_norm) ||
+        !ds4_gpu_ergo_round_bf16(d->route[DS4_ERGO_TOP_K], hidden) ||
         !ergo_mat(d, d->router, d->norm, w->router, hidden, DS4_ERGO_EXPERTS) ||
         !ds4_gpu_glm_router_select_tensor(d->ids, d->route_weights, d->probabilities,
             d->resident->arena, d->resident->bytes, w->router_bias, d->router,
             DS4_ERGO_EXPERTS, DS4_ERGO_TOP_K, 2.8284271247461903f) ||
-        !ds4_gpu_tensor_write(d->route_weights, DS4_ERGO_TOP_K * sizeof(float),
-                              &shared_weight, sizeof(shared_weight))) return false;
+        !ds4_gpu_ergo_round_bf16(d->route_weights, DS4_ERGO_TOP_K)) return false;
     uint32_t ids[DS4_ERGO_TOP_K];
     if (!ds4_gpu_tensor_read(d->ids, 0, ids, sizeof(ids))) return false;
     for (unsigned i = 0; i < DS4_ERGO_TOP_K; i++) {
         if (ids[i] >= DS4_ERGO_EXPERTS ||
             !ds4_gpu_ergo_cached_expert(d->cache, d->arena, d->arena_bytes,
                 &d->weights->layers[layer].experts, layer, ids[i], hidden,
-                DS4_ERGO_INTERMEDIATE, d->norm, d->mid, d->expert_raw) ||
+                DS4_ERGO_INTERMEDIATE, d->norm, d->mid, d->expert_raw, true) ||
             !ergo_norm(d, d->route[i], d->expert_raw,
-                w->expert_norm + (uint64_t)ids[i] * hidden * sizeof(float))) return false;
+                w->expert_norm + (uint64_t)ids[i] * hidden * sizeof(float)) ||
+            !ds4_gpu_ergo_round_bf16(d->route[i], hidden)) return false;
     }
     return ds4_gpu_hc_weighted_sum_tensor(d->branch, d->routes, d->route_weights,
-                                          hidden, DS4_ERGO_TOP_K + 1);
+                                          hidden, DS4_ERGO_TOP_K) &&
+           ds4_gpu_ergo_round_bf16(d->branch, hidden) &&
+           ds4_gpu_add_tensor(d->expert_raw, d->branch, d->route[DS4_ERGO_TOP_K], hidden) &&
+           ds4_gpu_tensor_copy(d->branch, 0, d->expert_raw, 0, hidden * sizeof(float)) &&
+           ds4_gpu_ergo_round_bf16(d->branch, hidden);
 }
 
 bool ds4_ergo_decoder_eval(ds4_ergo_decoder *d, uint32_t token,
@@ -344,6 +355,7 @@ bool ds4_ergo_decoder_eval(ds4_ergo_decoder *d, uint32_t token,
             !ergo_residual_step(d, w->post_ffn_norm, w->ffn_gate)) goto fail;
     }
     if (logits && (!ergo_norm(d, d->norm, d->state, d->resident->output_norm) ||
+        !ds4_gpu_ergo_round_bf16(d->norm, DS4_ERGO_HIDDEN) ||
         !ergo_mat(d, d->logits, d->norm, d->resident->output,
                    DS4_ERGO_HIDDEN, DS4_ERGO_VOCAB) ||
         !ds4_gpu_tensor_read(d->logits, 0, logits, DS4_ERGO_VOCAB * sizeof(float)))) goto fail;

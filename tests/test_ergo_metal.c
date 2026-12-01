@@ -92,7 +92,7 @@ static void block_case(int layer, int streamed) {
         ds4_gpu_tensor *fi=view(ffnin,t*D,D),*fo=view(ffnout,t*D,D),*o=view(output,t*D,D);
         norm(tmp,"input_layernorm.weight",x,D);
         mat(qkv,"self_attn.qkv_proj.weight",tmp,D,(QH+2*KH)*HD);
-        CHECK(ds4_gpu_ergo_attention(heads,qkv,qn,kn,q,kc,vc,QH,KH,HD,t,capacity,layer==3?0:4,1e-12f,1e6f));
+        CHECK(ds4_gpu_ergo_attention(heads,qkv,qn,kn,q,kc,vc,QH,KH,HD,t,capacity,layer==3?0:4,1e-12f,1e6f,false));
         mat(a,"self_attn.o_proj.weight",heads,D,D);
         norm(tmp,"post_attention_layernorm.weight",a,D);
         CHECK(ds4_gpu_ergo_residual(r,tmp,x,ag,D));
@@ -164,7 +164,7 @@ static void attention_case(void) {
         ds4_gpu_tensor *kc=alloc(capacity*256),*vc=alloc(capacity*256),*out=alloc(9*2048);
         CHECK(ds4_gpu_tensor_fill_f32(kc,NAN,capacity*256));CHECK(ds4_gpu_tensor_fill_f32(vc,NAN,capacity*256));
         for(uint32_t t=0;t<9;t++) CHECK(ds4_gpu_ergo_attention(view(out,t*2048,2048),view(input,t*2560,2560),
-            qn,kn,q,kc,vc,16,2,128,start+t,capacity,kind==2?0:4,1e-12f,1e6f));
+            qn,kn,q,kc,vc,16,2,128,start+t,capacity,kind==2?0:4,1e-12f,1e6f,false));
         printf("Ergo attention head_dim=128, start=%u, %s\n",start,kind==2?"NoPE":"interleaved RoPE");
         CHECK(compare(kind==2?"expected.global":kind==1?"expected.long":"expected.local",view(out,3*2048,6*2048)));
     }
@@ -233,8 +233,8 @@ static void real_expert(const char *base) {
     CHECK(ds4_gpu_rms_norm_weight_tensor(out, raw, model, model_bytes, offset("norm"), d, 1e-12f));
     CHECK(ds4_gpu_tensor_read(out, 0, resident, d*4));
     for (uint32_t layer = 0; layer < 3; layer++) {
-        CHECK(ds4_gpu_ergo_cached_expert(cache, stage, bytes, &weights, layer, 0, d, h, x, mid, raw));
-        CHECK(ds4_gpu_ergo_cached_expert(cache, stage, bytes, &weights, layer, 0, d, h, x, mid, raw));
+        CHECK(ds4_gpu_ergo_cached_expert(cache, stage, bytes, &weights, layer, 0, d, h, x, mid, raw, false));
+        CHECK(ds4_gpu_ergo_cached_expert(cache, stage, bytes, &weights, layer, 0, d, h, x, mid, raw, false));
         CHECK(compare("expected.mid", mid));
         CHECK(compare("expected.raw", raw));
         CHECK(ds4_gpu_rms_norm_weight_tensor(out, raw, model, model_bytes, offset("norm"), d, 1e-12f));
@@ -249,9 +249,44 @@ static void real_expert(const char *base) {
     CHECK(ds4_gpu_synchronize());while(npool) ds4_gpu_tensor_free(pool[--npool]);
     ds4_gpu_cleanup();munmap(stage,bytes);munmap(model,model_bytes);close(model_fd);
 }
+static void check_bf16_rounding(void) {
+    const float input[] = {1.00390625f, 1.01171875f, -1.01171875f, 0.0f};
+    const float expected[] = {1.0f, 1.015625f, -1.015625f, 0.0f};
+    float actual[4];
+    ds4_gpu_tensor *t = ds4_gpu_tensor_alloc(sizeof(input));
+    CHECK(t && ds4_gpu_tensor_write(t, 0, input, sizeof(input)));
+    CHECK(ds4_gpu_ergo_round_bf16(t, 4));
+    CHECK(ds4_gpu_tensor_read(t, 0, actual, sizeof(actual)));
+    CHECK(!memcmp(actual, expected, sizeof(expected)));
+    ds4_gpu_tensor_free(t);
+    puts("Ergo BF16 round-to-nearest-even: PASS");
+}
+
+static void check_bf16_kv(void) {
+    const float qkv[] = {0, 0, 0, 0, 1.015625f, -2.0f};
+    const float scale[] = {1, 1};
+    ds4_gpu_tensor *input = alloc(6), *norm = alloc(2), *q = alloc(2), *out = alloc(2);
+    ds4_gpu_tensor *k = ds4_gpu_tensor_alloc(4), *v = ds4_gpu_tensor_alloc(4);
+    CHECK(k && v && ds4_gpu_tensor_write(input, 0, qkv, sizeof(qkv)));
+    CHECK(ds4_gpu_tensor_write(norm, 0, scale, sizeof(scale)));
+    CHECK(ds4_gpu_ergo_attention(out, input, norm, norm, q, k, v, 1, 1, 2, 0,
+                                 1, 0, 1e-12f, 1e6f, true));
+    float values[2];
+    uint16_t encoded[2];
+    CHECK(ds4_gpu_tensor_read(out, 0, values, sizeof(values)));
+    CHECK(ds4_gpu_tensor_read(v, 0, encoded, sizeof(encoded)));
+    CHECK(!memcmp(values, qkv + 4, sizeof(values)));
+    CHECK(encoded[0] == 0x3f82 && encoded[1] == 0xc000);
+    ds4_gpu_tensor_free(k);
+    ds4_gpu_tensor_free(v);
+    puts("Ergo BF16 KV uses two bytes per value: PASS");
+}
+
 int main(int argc,char **argv) {
     if(argc==3 && !strcmp(argv[1],"--expert")) { real_expert(argv[2]);return 0; }
     CHECK(argc==1);
+    check_bf16_rounding();
+    check_bf16_kv();
 
     float x[]={-2,-0.25f,0,3},got[4]; ds4_gpu_tensor *a=alloc(4),*b=alloc(4);
     CHECK(ds4_gpu_tensor_write(a,0,x,sizeof(x)));
