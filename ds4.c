@@ -42,6 +42,9 @@
 #include <unistd.h>
 
 #include "ds4.h"
+#if defined(__APPLE__) && !defined(DS4_NO_GPU)
+#include "ds4_ergo_runtime.h"
+#endif
 #include "ds4_tool_text.h"
 #include "ds4_distributed.h"
 #include "ds4_image.h"
@@ -44531,6 +44534,13 @@ typedef enum {
 } ds4_vision_kind;
 
 struct ds4_engine {
+    bool ergo;
+#if defined(__APPLE__) && !defined(DS4_NO_GPU)
+    bool ergo_session_live;
+    ds4_ergo_checkpoint *ergo_checkpoint;
+    ds4_ergo_weights ergo_weights;
+    ds4_ergo_resident ergo_resident;
+#endif
     char *model_path;
     uint64_t ds41_session_bytes;
     uint64_t qwen4_session_bytes;
@@ -63006,6 +63016,9 @@ typedef struct {
 } ds4_vision_identity;
 
 struct ds4_session {
+#if defined(__APPLE__) && !defined(DS4_NO_GPU)
+    ds4_ergo_decoder *ergo_decoder;
+#endif
     ds4_engine *engine;
     ds4_dist_session *distributed;
     uint64_t tp_session_id;
@@ -65351,6 +65364,7 @@ static uint64_t qwen4_payload_tensor_bytes(uint32_t rows, uint32_t mtp_rows, boo
 #endif
 
 uint64_t ds4_session_payload_bytes(ds4_session *s) {
+    if (s && s->engine->ergo) return 0;
     if (s && !s->distributed && ds4_session_is_qwen4(s)) {
 #ifndef DS4_HAS_QWEN4_GPU
         return 0;
@@ -65770,6 +65784,10 @@ static int qwen4_session_load_payload(ds4_session *s, FILE *fp, const uint32_t *
 #endif
 
 int ds4_session_save_payload(ds4_session *s, FILE *fp, char *err, size_t errlen) {
+    if (s && s->engine->ergo) {
+        payload_set_err(err, errlen, "Ergo disk KV serialization is unavailable");
+        return 1;
+    }
     if (!s || !fp || !s->checkpoint_valid) {
         payload_set_err(err, errlen, "session has no valid checkpoint to save");
         return 1;
@@ -66121,6 +66139,10 @@ int ds4_session_save_payload(ds4_session *s, FILE *fp, char *err, size_t errlen)
 }
 
 int ds4_session_load_payload(ds4_session *s, FILE *fp, uint64_t payload_bytes, char *err, size_t errlen) {
+    if (s && s->engine->ergo) {
+        payload_set_err(err, errlen, "Ergo disk KV serialization is unavailable");
+        return 1;
+    }
     if (!s || !fp) {
         payload_set_err(err, errlen, "invalid session payload load");
         return 1;
@@ -67499,7 +67521,7 @@ static bool ds4_session_greedy_splitkv_replay_exact(
 
 int ds4_session_eval_argmax(ds4_session *s, int token, char *err, size_t errlen) {
     if (!s) return -1;
-    if (ds4_session_is_cpu(s) || ds4_session_is_glm(s) || ds4_session_is_ds41(s)) {
+    if (s->engine->ergo || ds4_session_is_cpu(s) || ds4_session_is_glm(s) || ds4_session_is_ds41(s)) {
         if (ds4_session_eval(s, token, err, errlen) != 0) return -1;
         return ds4_session_argmax(s);
     }
@@ -67983,7 +68005,7 @@ int ds4_engine_generate_argmax(
                     ds4_backend_name(e->backend));
             return 1;
         }
-        if (e->multi_tier || DS4_MODEL_FAMILY == DS4_MODEL_FAMILY_DEEPSEEK41) {
+        if (e->ergo || e->multi_tier || DS4_MODEL_FAMILY == DS4_MODEL_FAMILY_DEEPSEEK41) {
             ds4_session *s = NULL;
             char err[256] = {0};
             const double t_prefill0 = now_sec();
@@ -73883,6 +73905,60 @@ static int ds4_engine_open_internal(ds4_engine **out,
 
     const bool graph_backend = ds4_backend_uses_graph(opt->backend);
     if (graph_backend) ds4_linux_graph_backend_set_oom_score(opt->backend);
+#if defined(__APPLE__) && !defined(DS4_NO_GPU)
+    struct stat snapshot;
+    if (opt->model_path && stat(opt->model_path, &snapshot) == 0 && S_ISDIR(snapshot.st_mode)) {
+        char err[256] = "";
+        *out = NULL;
+        if (opt->backend != DS4_BACKEND_METAL || opt->distributed.role != DS4_DISTRIBUTED_NONE ||
+            opt->tp.role != DS4_TP_NONE || opt->vision_path || opt->mtp_path ||
+            opt->load_slice || opt->dspark || opt->glm_mtp || opt->directional_steering_file) {
+            fprintf(stderr, "ds4: Ergo snapshot inference requires single-device Metal text mode\n");
+            ds4_engine_close(e);
+            return 1;
+        }
+        e->ergo_checkpoint = ds4_ergo_checkpoint_open(opt->model_path, err, sizeof(err));
+        if (!e->ergo_checkpoint ||
+            !ds4_ergo_weights_bind(e->ergo_checkpoint, &e->ergo_weights, err, sizeof(err))) {
+            fprintf(stderr, "ds4: %s\n", err);
+            ds4_engine_close(e);
+            return 1;
+        }
+        e->model_path = ds4_strdup(opt->model_path);
+        e->ergo = true;
+        e->ssd_streaming = true;
+        if (!opt->inspect_only) {
+            ds4_ergo_memory_plan memory;
+            const uint32_t context = opt->placement_ctx_hint > 0 ?
+                                     (uint32_t)opt->placement_ctx_hint : 4096;
+            if (!ds4_gpu_init() ||
+                !ds4_ergo_plan_memory(glm_graph_host_memory_bytes(),
+                    ds4_gpu_recommended_working_set_size(), e->ergo_weights.resident_bytes,
+                    context, opt->ssd_streaming_cache_bytes, &memory)) {
+                fprintf(stderr, "ds4: Ergo weights and requested context exceed the Metal memory budget\n");
+                ds4_engine_close(e);
+                return 1;
+            }
+            if (!ds4_ergo_resident_load(&e->ergo_weights, &e->ergo_resident, err, sizeof(err))) {
+                fprintf(stderr, "ds4: %s\n", err);
+                ds4_engine_close(e);
+                return 1;
+            }
+            e->metal_ready = true;
+        }
+        e->vocab.eos_id = 1;
+        e->vocab.bos_id = 2;
+        g_ds4_shape = DS4_SHAPE_FLASH;
+        g_ds4_shape.name = "Amazon Ergo";
+        g_ds4_shape.n_layer = DS4_ERGO_LAYERS;
+        g_ds4_shape.n_vocab = DS4_ERGO_VOCAB;
+        g_ds4_shape.n_embd = DS4_ERGO_HIDDEN;
+        g_ds4_shape.n_head = DS4_ERGO_HEADS;
+        g_ds4_shape.n_head_kv = DS4_ERGO_KV_HEADS;
+        *out = e;
+        return 0;
+    }
+#endif
     model_open(&e->model, opt->model_path, graph_backend, !opt->inspect_only);
     if (DS4_MODEL_FAMILY == DS4_MODEL_FAMILY_DEEPSEEK41 &&
         opt->vision_path && opt->vision_path[0] && e->backend != DS4_BACKEND_METAL) {
@@ -75171,6 +75247,13 @@ static int ds4_engine_open_internal(ds4_engine **out,
 }
 
 void ds4_engine_summary(ds4_engine *e) {
+#if defined(__APPLE__) && !defined(DS4_NO_GPU)
+    if (e && e->ergo) {
+        fprintf(stderr, "ds4: Amazon Ergo, %d layers, %.2f GiB resident weights, SSD experts\n",
+                DS4_ERGO_LAYERS, (double)e->ergo_weights.resident_bytes / (1ull << 30));
+        return;
+    }
+#endif
     model_summary(&e->model);
     if (e->mtp_model.map) {
         printf("\nsupport model");
@@ -76121,6 +76204,13 @@ bool ds4_engine_is_deepseek41(ds4_engine *e) {
 }
 
 void ds4_engine_close(ds4_engine *e) {
+#if defined(__APPLE__) && !defined(DS4_NO_GPU)
+    if (e && e->ergo_checkpoint) {
+        ds4_gpu_cleanup();
+        ds4_ergo_resident_free(&e->ergo_resident);
+        ds4_ergo_checkpoint_close(e->ergo_checkpoint);
+    }
+#endif
     if (!e) return;
     ds4_engine_tp_unbind(e);
 #if !defined(DS4_NO_GPU) && !defined(__APPLE__) && !defined(DS4_ROCM_BUILD)
@@ -76303,6 +76393,43 @@ static int ds4_session_tp_register(ds4_session *s) {
 
 int ds4_session_create(ds4_session **out, ds4_engine *e, int ctx_size) {
     if (!out || !e || ctx_size <= 0) return 1;
+#if defined(__APPLE__) && !defined(DS4_NO_GPU)
+    if (e->ergo) {
+        *out = NULL;
+        ds4_ergo_memory_plan plan;
+        const uint64_t slot_bytes = (uint64_t)DS4_ERGO_HIDDEN *
+                                     DS4_ERGO_INTERMEDIATE / 32 * 17 * 2;
+        uint64_t requested = e->ssd_streaming_cache_bytes;
+        if (!requested && e->ssd_streaming_cache_experts)
+            requested = slot_bytes * e->ssd_streaming_cache_experts;
+        if (e->ergo_session_live || !e->metal_ready ||
+            !ds4_ergo_plan_memory(glm_graph_host_memory_bytes(),
+                ds4_gpu_recommended_working_set_size(), e->ergo_weights.resident_bytes,
+                (uint32_t)ctx_size, requested, &plan)) {
+            fprintf(stderr, "ds4: Ergo requires one live session within the memory budget\n");
+            return 1;
+        }
+        if (!ds4_gpu_set_model_map_range(e->ergo_resident.arena, e->ergo_resident.bytes,
+                0, e->ergo_resident.bytes, e->ergo_weights.embedding.bytes)) return 1;
+        char err[256] = "";
+        ds4_ergo_decoder *decoder = ds4_ergo_decoder_create(&e->ergo_weights,
+            &e->ergo_resident, &plan, (uint32_t)ctx_size, err, sizeof(err));
+        if (!decoder) {
+            fprintf(stderr, "ds4: %s\n", err);
+            return 1;
+        }
+        ds4_session *s = xcalloc(1, sizeof(*s));
+        s->engine = e;
+        s->ctx_size = ctx_size;
+        s->prefill_cap = 1;
+        s->ergo_decoder = decoder;
+        s->logits = xmalloc(DS4_ERGO_VOCAB * sizeof(float));
+        s->sample_probs = xmalloc(DS4_ERGO_VOCAB * sizeof(float));
+        e->ergo_session_live = true;
+        *out = s;
+        return 0;
+    }
+#endif
     if (e->backend == DS4_BACKEND_CPU) {
         if (DS4_MODEL_FAMILY == DS4_MODEL_FAMILY_GLM_DSA) {
             fprintf(stderr, "ds4: GLM sessions currently require a graph backend\n");
@@ -76795,6 +76922,17 @@ int ds4_session_create(ds4_session **out, ds4_engine *e, int ctx_size) {
 }
 
 void ds4_session_free(ds4_session *s) {
+#if defined(__APPLE__) && !defined(DS4_NO_GPU)
+    if (s && s->ergo_decoder) {
+        ds4_ergo_decoder_free(s->ergo_decoder);
+        s->engine->ergo_session_live = false;
+        token_vec_free(&s->checkpoint);
+        free(s->logits);
+        free(s->sample_probs);
+        free(s);
+        return;
+    }
+#endif
     if (!s) return;
     if (s->glm_reserved_graph_bytes && s->engine) {
         s->engine->glm_session_graph_bytes -= s->glm_reserved_graph_bytes;
@@ -78638,6 +78776,29 @@ static int ds4_session_sync_lockstep(ds4_session *s, const ds4_tokens *prompt,
  * once its matching prefill completes, surfacing worker-side failures
  * here instead of as a gate timeout mid-decode. */
 int ds4_session_sync(ds4_session *s, const ds4_tokens *prompt, char *err, size_t errlen) {
+#if defined(__APPLE__) && !defined(DS4_NO_GPU)
+    if (s && s->ergo_decoder) {
+        if (!prompt || prompt->len <= 0 || prompt->len > s->ctx_size) {
+            snprintf(err, errlen, "Ergo: prompt does not fit the session context");
+            return 1;
+        }
+        if (!s->checkpoint_valid || s->checkpoint.len > prompt->len ||
+            (s->checkpoint.len && memcmp(s->checkpoint.v, prompt->v,
+                (size_t)s->checkpoint.len * sizeof(int)))) {
+            ds4_ergo_decoder_reset(s->ergo_decoder);
+            s->checkpoint.len = 0;
+        }
+        s->checkpoint_valid = false;
+        for (int i = s->checkpoint.len; i < prompt->len; i++) {
+            if (!ds4_ergo_decoder_eval(s->ergo_decoder, (uint32_t)prompt->v[i],
+                    i + 1 == prompt->len ? s->logits : NULL, err, errlen)) return 1;
+            ds4_tokens_push(&s->checkpoint, prompt->v[i]);
+            if (s->progress) s->progress(s->progress_ud, "prefill_chunk", i + 1, prompt->len);
+        }
+        s->checkpoint_valid = true;
+        return 0;
+    }
+#endif
 #ifndef DS4_NO_GPU
     if (s) s->dspark_rewind_end = 0;
 #endif
@@ -81338,6 +81499,21 @@ static int ds4_session_eval_probe_tp(ds4_session *s, int token, bool probe_mtp,
 }
 
 int ds4_session_eval(ds4_session *s, int token, char *err, size_t errlen) {
+#if defined(__APPLE__) && !defined(DS4_NO_GPU)
+    if (s && s->ergo_decoder) {
+        if (!s->checkpoint_valid) {
+            snprintf(err, errlen, "Ergo: session must be synchronized before decode");
+            return 1;
+        }
+        if (!ds4_ergo_decoder_eval(s->ergo_decoder, (uint32_t)token,
+                                   s->logits, err, errlen)) {
+            s->checkpoint_valid = false;
+            return 1;
+        }
+        ds4_tokens_push(&s->checkpoint, token);
+        return 0;
+    }
+#endif
     bool probe_mtp = true;
 #ifndef DS4_NO_GPU
     if (s && s->engine && s->engine->support_kind == DS4_SUPPORT_DSPARK) {
@@ -89618,6 +89794,10 @@ bool ds4_session_rewind_speculative(ds4_session *s, int pos) {
 }
 
 void ds4_session_rewind(ds4_session *s, int pos) {
+    if (s && s->engine->ergo) {
+        if (pos < s->checkpoint.len) ds4_session_invalidate(s);
+        return;
+    }
     if (!s) return;
     if (pos < 0) pos = 0;
     if (pos >= s->checkpoint.len) return;

@@ -26,3 +26,6 @@ with tempfile.TemporaryDirectory() as tmp:
     path.unlink()
     missing = subprocess.run([sys.argv[1], tmp], capture_output=True, text=True)
     assert missing.returncode == 1 and "cannot open shard" in missing.stderr, missing
+    cli = subprocess.run([sys.argv[2], "-m", tmp, "--inspect"],
+                         capture_output=True, text=True)
+    assert cli.returncode != 0 and "Ergo: cannot open shard" in cli.stderr, cli
