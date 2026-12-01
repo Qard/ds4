@@ -5,6 +5,9 @@
 #include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 struct ds4_ergo_checkpoint {
     CFMutableDictionaryRef tensors;
@@ -18,7 +21,9 @@ bool ds4_ergo_tensor_read(const ds4_ergo_tensor *tensor, uint64_t offset,
         bytes > INT64_MAX - tensor->offset - offset) return false;
     size_t done = 0;
     while (done < bytes) {
-        ssize_t n = pread(tensor->fd, (char *)dst + done, bytes - done,
+        // Darwin limits individual reads. The FP32 embedding alone is 8 GiB.
+        size_t request = MIN(bytes - done, (size_t)64 * 1024 * 1024);
+        ssize_t n = pread(tensor->fd, (char *)dst + done, request,
                           (off_t)(tensor->offset + offset + done));
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) return false;
@@ -139,6 +144,9 @@ static bool load_index(ds4_ergo_checkpoint *model, NSString *root, NSString *__s
                 return false;
             }
             CFArrayAppendValue(model->files, (__bridge CFNumberRef)@(fd));
+            // Resident Metal buffers and the expert arena already own the
+            // useful pages. Avoid retaining a second copy in the file cache.
+            (void)fcntl(fd, F_NOCACHE, 1);
             uint64_t base = 0, size = 0;
             NSDictionary *header = shard_header(fd, &base, &size);
             if (!header) {
@@ -207,24 +215,45 @@ bool ds4_ergo_read_mxfp4(const ds4_ergo_tensor *codes,
         expert >= codes->shape[0]) return false;
 
     uint64_t blocks = scales->bytes / scales->shape[0];
-    if (blocks > SIZE_MAX / 17 || bytes != blocks * 17) return false;
-    enum { chunk_blocks = 1024 };
-    uint8_t raw[chunk_blocks][16], exponent[chunk_blocks];
+    if (!blocks || blocks > SIZE_MAX / 17 || bytes != blocks * 17 ||
+        codes->bytes % codes->shape[0] ||
+        codes->bytes / codes->shape[0] != blocks * 16 ||
+        scales->bytes % scales->shape[0]) return false;
+
+    uint8_t *exponents = malloc((size_t)blocks);
+    if (!exponents) return false;
     uint8_t *out = dst;
-    uint64_t first = expert * blocks;
-    for (uint64_t offset = 0; offset < blocks;) {
-        size_t count = (size_t)MIN(blocks - offset, chunk_blocks);
-        if (!ds4_ergo_tensor_read(codes, (first + offset) * 16, raw, count * 16) ||
-            !ds4_ergo_tensor_read(scales, first + offset, exponent, count)) return false;
-        for (size_t j = 0; j < count; j++, out += 17) {
-            out[0] = exponent[j];
-            /* Safetensors packs adjacent values. GGUF pairs the two halves. */
-            for (unsigned k = 0; k < 8; k++) {
-                out[1 + 2*k] = (raw[j][k] & 15) | ((raw[j][k+8] & 15) << 4);
-                out[2 + 2*k] = (raw[j][k] >> 4) | (raw[j][k+8] & 240);
-            }
-        }
-        offset += count;
+    uint64_t first = (uint64_t)expert * blocks;
+    bool read_ok = ds4_ergo_tensor_read(codes, first * 16, out, (size_t)blocks * 16) &&
+                   ds4_ergo_tensor_read(scales, first, exponents, (size_t)blocks);
+    if (!read_ok) {
+        free(exponents);
+        return false;
     }
+
+    // Expand from the end so the 16-byte source block never overwrites an
+    // earlier unread block while inserting its exponent.
+    for (size_t j = (size_t)blocks; j-- > 0;) {
+        uint8_t *block = out + j * 17;
+#if defined(__aarch64__)
+        uint8x16_t raw = vld1q_u8(out + j * 16);
+        uint8x8_t first_half = vget_low_u8(raw), second_half = vget_high_u8(raw);
+        uint8x8_t even = vorr_u8(vand_u8(first_half, vdup_n_u8(15)),
+                                 vshl_n_u8(second_half, 4));
+        uint8x8_t odd = vorr_u8(vshr_n_u8(first_half, 4),
+                                vand_u8(second_half, vdup_n_u8(240)));
+        uint8x8x2_t paired = vzip_u8(even, odd);
+        vst1q_u8(block + 1, vcombine_u8(paired.val[0], paired.val[1]));
+#else
+        uint8_t raw[16];
+        memcpy(raw, out + j * 16, sizeof(raw));
+        for (unsigned k = 0; k < 8; k++) {
+            block[1 + 2*k] = (raw[k] & 15) | ((raw[k+8] & 15) << 4);
+            block[2 + 2*k] = (raw[k] >> 4) | (raw[k+8] & 240);
+        }
+#endif
+        block[0] = exponents[j];
+    }
+    free(exponents);
     return true;
 }
