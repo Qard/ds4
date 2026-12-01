@@ -1,0 +1,11 @@
+{
+  "repo": "Amazon-FMR/Ergo",
+  "revision": "5700ec7df58ec686f71aff5705e640c03aa530f9",
+  "layer": 1,
+  "expert": 0,
+  "hidden": 8192,
+  "intermediate": 4096,
+  "format": "GGUF MXFP4 blocks; two row-major matrices",
+  "sha256": "3d80f94468c3da4ef02ce9993bd966a81a43bbe3e46e6a86890d492e40848286",
+  "reference": "Transformers convert_moe_packed_tensors + FP32 torch expert"
+}

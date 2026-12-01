@@ -1,0 +1,6 @@
+expected.global 0 12288
+expected.local 49152 12288
+expected.long 98304 12288
+kn 147456 128
+qkv 147968 23040
+qn 240128 128

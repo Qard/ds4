@@ -1,0 +1,92 @@
+cc -O3 -ffast-math -g -mcpu=native -Wall -Wextra -std=c99 -I. -o tests/test_ssd_cache tests/test_ssd_cache.c ds4_ssd.c
+./tests/test_ssd_cache
+SSD cache sizing: PASS
+cc -O3 -ffast-math -g -mcpu=native -Wall -Wextra -std=c99 -fno-fast-math -I. -c -o tests/test_metal_ssd_experts.o tests/test_metal_ssd_experts.c
+cc -O3 -ffast-math -g -mcpu=native -Wall -Wextra -std=c99 -o tests/test_metal_ssd_experts tests/test_metal_ssd_experts.o ds4.o ds4_image.o ds4_distributed.o ds4_tp.o ds4_ssd.o ds4_metal.o ds4_layer_pack.o ds4_engram.o -lm -pthread -framework Foundation -framework Metal
+./tests/test_metal_ssd_experts
+ds4: Metal device Apple M5 Max, 128.00 GiB RAM
+ds4: Metal 4 tensor API enabled for Tensor kernels
+ds4: drift-patch flags hc_stable=on norm_unify=on kv_raw_f32=off rope_exp2_log2=off math_safe=off tensor_matmul=on
+ds4: Metal SSD streaming mode enabled; full model residency and warmup are skipped
+Metal SSD excludes persistent full-expert tables: PASS
+ds4: Metal SSD streaming mode enabled; full model residency and warmup are skipped
+Metal SSD type=16 batch cache exact outputs: PASS
+Metal SSD seed/release 0: 203.89 MiB footprint
+Metal SSD seed/release 1: 203.91 MiB footprint
+Metal SSD seed/release 2: 203.89 MiB footprint
+Metal SSD seed/release 3: 203.91 MiB footprint
+Metal SSD seed/release 4: 203.89 MiB footprint
+Metal SSD seed/release 5: 203.91 MiB footprint
+Metal SSD seed/release 6: 203.91 MiB footprint
+Metal SSD seed/release 7: 203.92 MiB footprint
+Metal SSD seed/release 8: 203.91 MiB footprint
+Metal SSD seed/release 9: 203.92 MiB footprint
+ds4: Metal memory SSD expert test: runtime 0.00 GiB + streaming experts 0.00 GiB = 0.00 GiB tracked live
+ds4:   runtime tensors live 0.00 MiB peak 14.57 MiB
+ds4:   macOS task memory footprint 0.20 GiB, resident 0.13 GiB, virtual 417.08 GiB
+ds4:   mmap model wrapper creations 1 buffers 0.02 GiB cumulative, 0.02 GiB max (not copied)
+ds4:   model residency requests 0 (ssd-streaming)
+ds4:   device Apple M5 Max, Metal 4 runtime yes, family yes, MTL4 queue yes, tensor API enabled, neural accelerators likely
+ds4:   accelerated Metal path enabled
+ds4:   device Apple M5 Max, Metal 4 runtime yes, family yes, MTL4 queue yes, tensor API enabled, neural accelerators likely
+ds4:   scratch 0.25 MiB (flash mask 0.00, pad 0.00, tmp 0.00, blk 0.00, ring 0.00, kv 0.00, compressor 0.00, router 0.00, indexer 0.00, moe 0.25, f16 0.00, raw-store 0.00)
+Metal SSD bounded target views and auxiliary mapping: PASS
+Metal SSD type=16 8-expert eviction: PASS
+./tests/test_metal_ssd_experts --q4
+ds4: Metal device Apple M5 Max, 128.00 GiB RAM
+ds4: Metal 4 tensor API enabled for Tensor kernels
+ds4: drift-patch flags hc_stable=on norm_unify=on kv_raw_f32=off rope_exp2_log2=off math_safe=off tensor_matmul=on
+ds4: Metal SSD streaming mode enabled; full model residency and warmup are skipped
+Metal SSD excludes persistent full-expert tables: PASS
+ds4: Metal SSD streaming mode enabled; full model residency and warmup are skipped
+Metal SSD type=12 batch cache exact outputs: PASS
+Metal SSD seed/release 0: 246.91 MiB footprint
+Metal SSD seed/release 1: 246.89 MiB footprint
+Metal SSD seed/release 2: 330.91 MiB footprint
+Metal SSD seed/release 3: 246.89 MiB footprint
+Metal SSD seed/release 4: 246.91 MiB footprint
+Metal SSD seed/release 5: 246.89 MiB footprint
+Metal SSD seed/release 6: 246.91 MiB footprint
+Metal SSD seed/release 7: 246.89 MiB footprint
+Metal SSD seed/release 8: 246.91 MiB footprint
+Metal SSD seed/release 9: 246.89 MiB footprint
+ds4: Metal memory SSD expert test: runtime 0.00 GiB + streaming experts 0.00 GiB = 0.00 GiB tracked live
+ds4:   runtime tensors live 0.00 MiB peak 11.05 MiB
+ds4:   macOS task memory footprint 0.24 GiB, resident 0.23 GiB, virtual 417.19 GiB
+ds4:   mmap model wrapper creations 1 buffers 0.08 GiB cumulative, 0.08 GiB max (not copied)
+ds4:   model residency requests 0 (ssd-streaming)
+ds4:   device Apple M5 Max, Metal 4 runtime yes, family yes, MTL4 queue yes, tensor API enabled, neural accelerators likely
+ds4:   accelerated Metal path enabled
+ds4:   device Apple M5 Max, Metal 4 runtime yes, family yes, MTL4 queue yes, tensor API enabled, neural accelerators likely
+ds4:   scratch 0.38 MiB (flash mask 0.00, pad 0.00, tmp 0.00, blk 0.00, ring 0.00, kv 0.00, compressor 0.00, router 0.00, indexer 0.00, moe 0.38, f16 0.00, raw-store 0.00)
+Metal SSD bounded target views and auxiliary mapping: PASS
+Metal SSD type=12 6-expert eviction: PASS
+./tests/test_metal_ssd_experts --mxfp4
+ds4: Metal device Apple M5 Max, 128.00 GiB RAM
+ds4: Metal 4 tensor API enabled for Tensor kernels
+ds4: drift-patch flags hc_stable=on norm_unify=on kv_raw_f32=off rope_exp2_log2=off math_safe=off tensor_matmul=on
+ds4: Metal SSD streaming mode enabled; full model residency and warmup are skipped
+Metal SSD excludes persistent full-expert tables: PASS
+ds4: Metal SSD streaming mode enabled; full model residency and warmup are skipped
+Metal SSD type=39 batch cache exact outputs: PASS
+Metal SSD seed/release 0: 222.70 MiB footprint
+Metal SSD seed/release 1: 222.69 MiB footprint
+Metal SSD seed/release 2: 222.70 MiB footprint
+Metal SSD seed/release 3: 222.69 MiB footprint
+Metal SSD seed/release 4: 222.70 MiB footprint
+Metal SSD seed/release 5: 222.69 MiB footprint
+Metal SSD seed/release 6: 222.72 MiB footprint
+Metal SSD seed/release 7: 222.70 MiB footprint
+Metal SSD seed/release 8: 222.72 MiB footprint
+Metal SSD seed/release 9: 222.70 MiB footprint
+ds4: Metal memory SSD expert test: runtime 0.00 GiB + streaming experts 0.00 GiB = 0.00 GiB tracked live
+ds4:   runtime tensors live 0.00 MiB peak 11.05 MiB
+ds4:   macOS task memory footprint 0.22 GiB, resident 0.17 GiB, virtual 417.13 GiB
+ds4:   mmap model wrapper creations 1 buffers 0.05 GiB cumulative, 0.05 GiB max (not copied)
+ds4:   model residency requests 0 (ssd-streaming)
+ds4:   device Apple M5 Max, Metal 4 runtime yes, family yes, MTL4 queue yes, tensor API enabled, neural accelerators likely
+ds4:   accelerated Metal path enabled
+ds4:   device Apple M5 Max, Metal 4 runtime yes, family yes, MTL4 queue yes, tensor API enabled, neural accelerators likely
+ds4:   scratch 0.25 MiB (flash mask 0.00, pad 0.00, tmp 0.00, blk 0.00, ring 0.00, kv 0.00, compressor 0.00, router 0.00, indexer 0.00, moe 0.25, f16 0.00, raw-store 0.00)
+Metal SSD bounded target views and auxiliary mapping: PASS
+Metal SSD type=39 6-expert eviction: PASS

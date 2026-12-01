@@ -1,0 +1,83 @@
+cc -O3 -g -mcpu=native -Wall -Wextra -std=c99 -I. -Itests -o tests/test_ergo_metal tests/test_ergo_metal.c tests/ds4_ergo_probe.o ds4.o ds4_image.o ds4_distributed.o ds4_tp.o ds4_ssd.o ds4_layer_pack.o ds4_engram.o -lm -pthread -framework Foundation -framework Metal
+python3 tests/test_ergo_pack.py
+...
+----------------------------------------------------------------------
+Ran 3 tests in 0.000s
+
+OK
+./tests/test_ergo_metal
+ds4: Metal device Apple M5 Max, 128.00 GiB RAM
+ds4: Metal 4 tensor API enabled for Tensor kernels
+ds4: drift-patch flags hc_stable=on norm_unify=on kv_raw_f32=off rope_exp2_log2=off math_safe=off tensor_matmul=on
+ds4: Metal device Apple M5 Max, 128.00 GiB RAM
+ds4: Metal 4 tensor API enabled for Tensor kernels
+ds4: drift-patch flags hc_stable=on norm_unify=on kv_raw_f32=off rope_exp2_log2=off math_safe=off tensor_matmul=on
+ds4: Metal model views created in 0.034 ms, residency requested in 0.095 ms, warmup 2.979 ms (mapped 0.05 MiB from offset 0.00 MiB)
+ds4: Metal mapped mmaped model as 1 overlapping shared buffers
+ds4: Metal device Apple M5 Max, 128.00 GiB RAM
+ds4: Metal 4 tensor API enabled for Tensor kernels
+ds4: drift-patch flags hc_stable=on norm_unify=on kv_raw_f32=off rope_exp2_log2=off math_safe=off tensor_matmul=on
+ds4: Metal model views created in 0.019 ms, residency requested in 0.067 ms, warmup 3.271 ms (mapped 0.11 MiB from offset 0.00 MiB)
+ds4: Metal mapped mmaped model as 1 overlapping shared buffers
+ds4: Metal device Apple M5 Max, 128.00 GiB RAM
+ds4: Metal 4 tensor API enabled for Tensor kernels
+ds4: drift-patch flags hc_stable=on norm_unify=on kv_raw_f32=off rope_exp2_log2=off math_safe=off tensor_matmul=on
+ds4: Metal model views created in 0.040 ms, residency requested in 0.102 ms, warmup 3.418 ms (mapped 0.11 MiB from offset 0.00 MiB)
+ds4: Metal mapped mmaped model as 1 overlapping shared buffers
+ds4: Metal device Apple M5 Max, 128.00 GiB RAM
+ds4: Metal 4 tensor API enabled for Tensor kernels
+ds4: drift-patch flags hc_stable=on norm_unify=on kv_raw_f32=off rope_exp2_log2=off math_safe=off tensor_matmul=on
+ds4: Metal model views created in 0.027 ms, residency requested in 0.056 ms, warmup 2.979 ms (mapped 0.11 MiB from offset 0.00 MiB)
+ds4: Metal mapped mmaped model as 1 overlapping shared buffers
+ds4: Metal model views created in 0.015 ms, residency requested in 0.028 ms, warmup 0.233 ms (mapped 0.03 MiB from offset 0.00 MiB)
+ds4: Metal mapped mmaped model as 2 overlapping shared buffers
+ds4: Metal device Apple M5 Max, 128.00 GiB RAM
+ds4: Metal 4 tensor API enabled for Tensor kernels
+ds4: drift-patch flags hc_stable=on norm_unify=on kv_raw_f32=off rope_exp2_log2=off math_safe=off tensor_matmul=on
+ds4: Metal model views created in 0.030 ms, residency requested in 0.045 ms, warmup 2.943 ms (mapped 0.11 MiB from offset 0.00 MiB)
+ds4: Metal mapped mmaped model as 1 overlapping shared buffers
+ds4: Metal model views created in 0.015 ms, residency requested in 0.022 ms, warmup 0.506 ms (mapped 0.03 MiB from offset 0.00 MiB)
+ds4: Metal mapped mmaped model as 2 overlapping shared buffers
+ds4: Metal device Apple M5 Max, 128.00 GiB RAM
+ds4: Metal 4 tensor API enabled for Tensor kernels
+ds4: drift-patch flags hc_stable=on norm_unify=on kv_raw_f32=off rope_exp2_log2=off math_safe=off tensor_matmul=on
+Ergo ReLU squared: PASS
+Ergo layer 0 (resident), local ring=4 global=0
+  expected.self_attn max_abs_error=3.57627869e-07 PASS
+  expected.attention_residual_gate max_abs_error=7.4505806e-07 PASS
+  expected.pre_feedforward_layernorm max_abs_error=9.53674316e-07 PASS
+  expected.mlp max_abs_error=7.15255737e-07 PASS
+  expected.output max_abs_error=9.53674316e-07 PASS
+Ergo layer 1 (resident), local ring=4 global=0
+  expected.self_attn max_abs_error=3.57627869e-07 PASS
+  expected.attention_residual_gate max_abs_error=4.76837158e-07 PASS
+  expected.pre_feedforward_layernorm max_abs_error=7.15255737e-07 PASS
+  expected.mlp max_abs_error=9.53674316e-07 PASS
+  expected.output max_abs_error=8.94069672e-07 PASS
+Ergo layer 3 (resident), local ring=9 global=1
+  expected.self_attn max_abs_error=2.98023224e-07 PASS
+  expected.attention_residual_gate max_abs_error=4.76837158e-07 PASS
+  expected.pre_feedforward_layernorm max_abs_error=7.15255737e-07 PASS
+  expected.mlp max_abs_error=1.1920929e-06 PASS
+  expected.output max_abs_error=8.97794962e-07 PASS
+Ergo layer 1 (one-expert explicit pread staging), local ring=4 global=0
+  expected.self_attn max_abs_error=3.57627869e-07 PASS
+  expected.attention_residual_gate max_abs_error=4.76837158e-07 PASS
+  expected.pre_feedforward_layernorm max_abs_error=7.15255737e-07 PASS
+  expected.mlp max_abs_error=9.53674316e-07 PASS
+  expected.output max_abs_error=8.94069672e-07 PASS
+  streamed/resident block output: bit-identical PASS
+Ergo layer 3 (one-expert explicit pread staging), local ring=9 global=1
+  expected.self_attn max_abs_error=2.98023224e-07 PASS
+  expected.attention_residual_gate max_abs_error=4.76837158e-07 PASS
+  expected.pre_feedforward_layernorm max_abs_error=7.15255737e-07 PASS
+  expected.mlp max_abs_error=1.1920929e-06 PASS
+  expected.output max_abs_error=8.97794962e-07 PASS
+  streamed/resident block output: bit-identical PASS
+Ergo attention head_dim=128, start=0, interleaved RoPE
+  expected.local max_abs_error=7.74860382e-07 PASS
+Ergo attention head_dim=128, start=1048567, interleaved RoPE
+  expected.long max_abs_error=8.34465027e-07 PASS
+Ergo attention head_dim=128, start=0, NoPE
+  expected.global max_abs_error=1.1920929e-06 PASS
+Ergo FP32 block/reference and explicit streaming parity: PASS

@@ -54438,3 +54438,8 @@ int ds4_gpu_qwen4_hc_mix_rows_tensor(ds4_gpu_tensor *mixed, const ds4_gpu_tensor
     return qwen4_dispatch(QWEN4_K_HC_MIX_ROWS, &args, sizeof(args), b, 3,
                           MTLSizeMake((n_embd + 255) / 256, n_tokens, 1), MTLSizeMake(256, 1, 1), 0);
 }
+
+/* Ergo prototype builds reuse this runtime without changing release dispatch. */
+#ifdef DS4_ERGO_PROBE
+#include "tests/ergo_probe_metal.inc"
+#endif

@@ -1540,6 +1540,7 @@ clean:
 	rm -f tests/test_qwen4_resident_arithmetic
 	rm -f tests/test_qwen4_ple_prefetch
 	rm -f tests/test_web_recovery
+	rm -f tests/test_ergo_metal tests/ds4_ergo_probe.o tests/ergo_ssd_probe
 	rm -f tests/test_metal_ssd_experts
 	rm -f tests/test_metal_ssd_reuse
 	rm -f tests/test_metal_command_memory
@@ -1617,3 +1618,21 @@ gguf-tools/quality-testing/score_official_verify.o: gguf-tools/quality-testing/s
 
 gguf-tools/quality-testing/score_official_verify: gguf-tools/quality-testing/score_official_verify.o ds4_verify_test_hooks.o $(filter-out ds4.o,$(CORE_OBJS)) rax.o ds4_gpu_args.o
 	$(if $(filter Darwin,$(UNAME_S)),$(CC) $(CFLAGS),$(DS4_LINK)) -o $@ $^ $(if $(filter Darwin,$(UNAME_S)),$(METAL_LDLIBS),$(DS4_LINK_LIBS))
+
+# Ergo feasibility target: small fixtures, no full model required.
+ifeq ($(UNAME_S),Darwin)
+tests/ds4_ergo_probe.o: ds4_metal.m tests/ergo_probe_metal.inc tests/ergo_probe.h
+	$(CC) $(OBJCFLAGS) -DDS4_ERGO_PROBE -c -o $@ ds4_metal.m
+
+tests/test_ergo_metal: tests/test_ergo_metal.c tests/ergo_probe.h tests/ds4_ergo_probe.o $(filter-out ds4_metal.o,$(CORE_OBJS))
+	$(CC) $(filter-out -ffast-math,$(CFLAGS)) -I. -Itests -o $@ tests/test_ergo_metal.c tests/ds4_ergo_probe.o $(filter-out ds4_metal.o,$(CORE_OBJS)) $(METAL_LDLIBS)
+
+.PHONY: test-ergo-metal
+test-ergo-metal: tests/test_ergo_metal
+	python3 tests/test_ergo_pack.py
+	./tests/test_ergo_metal
+
+tests/ergo_ssd_probe: tests/ergo_ssd_probe.c
+	$(CC) $(filter-out -ffast-math,$(CFLAGS)) -o $@ $< $(LDLIBS)
+
+endif

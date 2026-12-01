@@ -1,0 +1,6 @@
+mode=F_NOCACHE,F_RDAHEAD=0 file_gib=4.25000 record_mib=34 reads=512 data=replicated_real_expert
+workers,seconds,gib_per_second,milliseconds_per_record_amortized,minimum_hit_rate_for_5_tps,disk_read_gib
+1,1.418297,11.9862,2.770,0.8567,17.00000
+2,1.230939,13.8106,2.404,0.8349,17.00000
+4,1.226451,13.8611,2.395,0.8343,17.00000
+8,1.234895,13.7664,2.412,0.8355,17.00000

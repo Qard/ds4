@@ -1,0 +1,16 @@
+ds4: Metal device Apple M5 Max, 128.00 GiB RAM
+ds4: Metal 4 tensor API enabled for Tensor kernels
+ds4: drift-patch flags hc_stable=on norm_unify=on kv_raw_f32=off rope_exp2_log2=off math_safe=off tensor_matmul=on
+ds4: Metal model views created in 0.026 ms, residency requested in 3.073 ms, warmup 2.677 ms (mapped 34.14 MiB from offset 0.00 MiB)
+ds4: Metal mapped mmaped model as 1 overlapping shared buffers
+ds4: Metal model views created in 0.018 ms, residency requested in 0.704 ms, warmup 0.193 ms (mapped 34.03 MiB from offset 0.00 MiB)
+ds4: Metal mapped mmaped model as 2 overlapping shared buffers
+Real Ergo checkpoint expert: resident MXFP4, 8192 -> 4096 -> 8192
+  expected.mid max_abs_error=0.000198364258 PASS
+  expected.raw max_abs_error=5.34057617e-05 PASS
+  expected.output max_abs_error=4.10079956e-05 PASS
+Real Ergo checkpoint expert: explicit pread staging MXFP4, 8192 -> 4096 -> 8192
+  expected.mid max_abs_error=0.000198364258 PASS
+  expected.raw max_abs_error=5.34057617e-05 PASS
+  expected.output max_abs_error=4.10079956e-05 PASS
+  streamed/resident MXFP4 expert output: bit-identical PASS
