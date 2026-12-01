@@ -355,14 +355,28 @@ static bool ergo_ffn_step(ds4_ergo_decoder *d, unsigned layer) {
         !ds4_gpu_ergo_round_bf16(d->route_weights, DS4_ERGO_TOP_K)) return false;
     uint32_t ids[DS4_ERGO_TOP_K];
     if (!ds4_gpu_tensor_read(d->ids, 0, ids, sizeof(ids))) return false;
-    for (unsigned i = 0; i < DS4_ERGO_TOP_K; i++) {
-        if (ids[i] >= DS4_ERGO_EXPERTS ||
-            !ds4_gpu_ergo_cached_expert(d->cache, d->arena, d->arena_bytes,
-                &d->weights->layers[layer].experts, layer, ids[i], hidden,
-                DS4_ERGO_INTERMEDIATE, d->norm, d->mid, d->expert_raw, true) ||
-            !ergo_norm(d, d->route[i], d->expert_raw,
-                w->expert_norm + (uint64_t)ids[i] * hidden * sizeof(float)) ||
-            !ds4_gpu_ergo_round_bf16(d->route[i], hidden)) return false;
+    for (unsigned i = 0; i < DS4_ERGO_TOP_K; i++)
+        if (ids[i] >= DS4_ERGO_EXPERTS) return false;
+    const ds4_ergo_expert_weights *experts = &d->weights->layers[layer].experts;
+    for (size_t first = 0; first < DS4_ERGO_TOP_K;) {
+        size_t count = ds4_ergo_cache_capacity(d->cache);
+        if (count > DS4_ERGO_TOP_K - first) count = DS4_ERGO_TOP_K - first;
+        uint64_t up[DS4_ERGO_TOP_K], down[DS4_ERGO_TOP_K];
+        if (!ds4_ergo_cache_get_batch(d->cache, layer, ids + first, count,
+                &experts->up, &experts->up_scales, &experts->down,
+                &experts->down_scales, up, down) || !ds4_gpu_begin_commands()) return false;
+        bool ok = true;
+        for (size_t i = 0; ok && i < count; i++) {
+            const size_t route = first + i;
+            ok = ds4_gpu_ergo_encode_expert(d->arena, d->arena_bytes, up[i],
+                    down[i], hidden, DS4_ERGO_INTERMEDIATE, d->norm, d->mid,
+                    d->expert_raw, true) &&
+                 ergo_norm(d, d->route[route], d->expert_raw,
+                    w->expert_norm + (uint64_t)ids[route] * hidden * sizeof(float)) &&
+                 ds4_gpu_ergo_round_bf16(d->route[route], hidden);
+        }
+        if (!ds4_gpu_end_commands() || !ok) return false;
+        first += count;
     }
     return ds4_gpu_hc_weighted_sum_bf16_tensor(d->expert_raw, d->routes,
                                                d->route_weights, hidden, DS4_ERGO_TOP_K) &&

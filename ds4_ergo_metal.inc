@@ -95,6 +95,21 @@ int ds4_gpu_ergo_attention(ds4_gpu_tensor *out,const ds4_gpu_tensor *qkv,
     return ds4_gpu_finish_command_buffer(cb,owned,"Ergo GQA attention");
 }
 
+int ds4_gpu_ergo_encode_expert(const void *arena, uint64_t arena_bytes,
+    uint64_t up, uint64_t down, uint32_t hidden, uint32_t intermediate,
+    const ds4_gpu_tensor *input, ds4_gpu_tensor *mid, ds4_gpu_tensor *output, bool bf16) {
+    const uint32_t mxfp4 = 39;
+    if (!g_batch_cb) return 0;
+    return ds4_gpu_qwen4_multi_gemv_tensor(input, 1, hidden, 1, &mid,
+                 arena, arena_bytes, &up, &mxfp4, &intermediate) &&
+             (!bf16 || ds4_gpu_ergo_round_bf16(mid, intermediate)) &&
+             ds4_gpu_ergo_relu2(mid, mid, intermediate) &&
+             (!bf16 || ds4_gpu_ergo_round_bf16(mid, intermediate)) &&
+             ds4_gpu_qwen4_multi_gemv_tensor(mid, 1, intermediate, 1, &output,
+                 arena, arena_bytes, &down, &mxfp4, &hidden) &&
+             (!bf16 || ds4_gpu_ergo_round_bf16(output, hidden));
+}
+
 int ds4_gpu_ergo_cached_expert(ds4_ergo_cache *cache,
     const void *arena, uint64_t arena_bytes, const ds4_ergo_expert_weights *weights,
     uint32_t layer, uint32_t expert, uint32_t hidden, uint32_t intermediate,
@@ -111,15 +126,8 @@ int ds4_gpu_ergo_cached_expert(ds4_ergo_cache *cache,
     if (!ds4_ergo_cache_get(cache, layer, expert, &weights->up,
                             &weights->up_scales, &weights->down,
                             &weights->down_scales, &up, &down)) return 0;
-    const uint32_t mxfp4 = 39;
     if (!ds4_gpu_begin_commands()) return 0;
-    int ok = ds4_gpu_qwen4_multi_gemv_tensor(input, 1, hidden, 1, &mid,
-                 arena, arena_bytes, &up, &mxfp4, &intermediate) &&
-             (!bf16 || ds4_gpu_ergo_round_bf16(mid, intermediate)) &&
-             ds4_gpu_ergo_relu2(mid, mid, intermediate) &&
-             (!bf16 || ds4_gpu_ergo_round_bf16(mid, intermediate)) &&
-             ds4_gpu_qwen4_multi_gemv_tensor(mid, 1, intermediate, 1, &output,
-                 arena, arena_bytes, &down, &mxfp4, &hidden) &&
-             (!bf16 || ds4_gpu_ergo_round_bf16(output, hidden));
+    int ok = ds4_gpu_ergo_encode_expert(arena, arena_bytes, up, down, hidden,
+                                         intermediate, input, mid, output, bf16);
     return ds4_gpu_end_commands() && ok;
 }

@@ -59,6 +59,19 @@ int main(int argc, char **argv) {
     ds4_ergo_cache_stats stats = ds4_ergo_cache_get_stats(cache);
     assert(stats.hits == 1 && stats.misses == 4 && stats.fills == 2);
     ds4_ergo_cache_free(cache);
+    unsigned char batch_arena[128];
+    cache = ds4_ergo_cache_create(batch_arena, sizeof(batch_arena), 17);
+    assert(cache);
+    assert(ds4_ergo_cache_get(cache, 1, 1, &codes, &scales, &codes, &scales, &up, &down));
+    assert(ds4_ergo_cache_get(cache, 2, 1, &codes, &scales, &codes, &scales, &up, &down));
+    const uint32_t experts[] = {0, 1};
+    uint64_t ups[2], downs[2];
+    assert(ds4_ergo_cache_get_batch(cache, 1, experts, 2, &codes, &scales,
+                                   &codes, &scales, ups, downs));
+    assert(ups[0] != ups[1] && batch_arena[ups[0]] == 127 && batch_arena[downs[1]] == 129);
+    stats = ds4_ergo_cache_get_stats(cache);
+    assert(stats.hits == 1 && stats.misses == 3 && stats.fills == 3);
+    ds4_ergo_cache_free(cache);
     ds4_ergo_checkpoint_close(model);
     puts("Ergo snapshot tensor lookup and bounded reads: PASS");
     return 0;
