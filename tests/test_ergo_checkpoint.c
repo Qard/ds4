@@ -1,4 +1,5 @@
 #include "ds4_ergo_checkpoint.h"
+#include "ds4_ergo_cache.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -27,6 +28,22 @@ int main(int argc, char **argv) {
     assert(packed[0] == 129);
     for (unsigned i = 0; i < 16; i++) assert(packed[i + 1] == (i % 2 ? 0x44 : 0x33));
     assert(!ds4_ergo_read_mxfp4(&codes, &scales, 2, packed, sizeof(packed)));
+    unsigned char arena[64];
+    ds4_ergo_cache *cache = ds4_ergo_cache_create(arena, sizeof(arena), 17);
+    assert(cache);
+    uint64_t up, down;
+    assert(ds4_ergo_cache_get(cache, 1, 1, &codes, &scales, &codes, &scales, &up, &down));
+    assert(up == 0 && down == 32);
+    assert(!memcmp(arena + up, packed, sizeof(packed)));
+    assert(!memcmp(arena + down, packed, sizeof(packed)));
+    ds4_ergo_tensor broken = codes;
+    broken.fd = -1;
+    assert(ds4_ergo_cache_get(cache, 1, 1, &broken, &scales, &broken, &scales, &up, &down));
+    assert(!ds4_ergo_cache_get(cache, 1, 0, &codes, &scales, &broken, &scales, &up, &down));
+    assert(!ds4_ergo_cache_get(cache, 1, 1, &broken, &scales, &broken, &scales, &up, &down));
+    assert(ds4_ergo_cache_get(cache, 1, 0, &codes, &scales, &codes, &scales, &up, &down));
+    assert(arena[up] == 127 && arena[down] == 127);
+    ds4_ergo_cache_free(cache);
     ds4_ergo_checkpoint_close(model);
     puts("Ergo snapshot tensor lookup and bounded reads: PASS");
     return 0;
