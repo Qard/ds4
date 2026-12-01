@@ -356,11 +356,9 @@ static bool ergo_ffn_step(ds4_ergo_decoder *d, unsigned layer) {
                 w->expert_norm + (uint64_t)ids[i] * hidden * sizeof(float)) ||
             !ds4_gpu_ergo_round_bf16(d->route[i], hidden)) return false;
     }
-    return ds4_gpu_hc_weighted_sum_tensor(d->branch, d->routes, d->route_weights,
-                                          hidden, DS4_ERGO_TOP_K) &&
-           ds4_gpu_ergo_round_bf16(d->branch, hidden) &&
-           ds4_gpu_add_tensor(d->expert_raw, d->branch, d->route[DS4_ERGO_TOP_K], hidden) &&
-           ds4_gpu_tensor_copy(d->branch, 0, d->expert_raw, 0, hidden * sizeof(float)) &&
+    return ds4_gpu_hc_weighted_sum_bf16_tensor(d->expert_raw, d->routes,
+                                               d->route_weights, hidden, DS4_ERGO_TOP_K) &&
+           ds4_gpu_add_tensor(d->branch, d->expert_raw, d->route[DS4_ERGO_TOP_K], hidden) &&
            ds4_gpu_ergo_round_bf16(d->branch, hidden);
 }
 
