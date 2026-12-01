@@ -76286,6 +76286,7 @@ bool ds4_engine_is_deepseek41(ds4_engine *e) {
 void ds4_engine_close(ds4_engine *e) {
 #if defined(__APPLE__) && !defined(DS4_NO_GPU)
     if (e && e->ergo_checkpoint) {
+        ds4_gpu_set_ssd_streaming(false);
         ds4_gpu_cleanup();
         ds4_ergo_resident_free(&e->ergo_resident);
         ds4_ergo_checkpoint_close(e->ergo_checkpoint);
@@ -76490,8 +76491,7 @@ int ds4_session_create(ds4_session **out, ds4_engine *e, int ctx_size) {
             fprintf(stderr, "ds4: Ergo requires one live session within the memory budget\n");
             return 1;
         }
-        if (!ds4_gpu_set_model_map_range(e->ergo_resident.arena, e->ergo_resident.bytes,
-                0, e->ergo_resident.bytes, e->ergo_weights.embedding.bytes)) return 1;
+        if (!ds4_ergo_resident_map(&e->ergo_resident)) return 1;
         char err[256] = "";
         ds4_ergo_decoder *decoder = ds4_ergo_decoder_create(&e->ergo_weights,
             &e->ergo_resident, &plan, (uint32_t)ctx_size, err, sizeof(err));

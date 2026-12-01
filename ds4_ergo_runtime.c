@@ -1,6 +1,7 @@
 #define _DARWIN_C_SOURCE
 #include "ds4_ergo_runtime.h"
 #include <stdio.h>
+#include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -70,6 +71,15 @@ void ds4_ergo_resident_free(ds4_ergo_resident *resident) {
     }
 }
 
+bool ds4_ergo_resident_map(const ds4_ergo_resident *resident) {
+    if (!resident || !resident->arena || resident->gpu_offset >= resident->bytes)
+        return false;
+    ds4_gpu_set_ssd_streaming(true);
+    return ds4_gpu_set_model_map_range(resident->arena, resident->bytes,
+        resident->gpu_offset, resident->bytes - resident->gpu_offset,
+        resident->gpu_max_tensor_bytes);
+}
+
 bool ds4_ergo_resident_load(const ds4_ergo_weights *weights,
                             ds4_ergo_resident *out, char *err, size_t errlen) {
     if (!weights || !out || !weights->resident_bytes ||
@@ -89,6 +99,10 @@ bool ds4_ergo_resident_load(const ds4_ergo_weights *weights,
     if (!load_tensor(&resident, &cursor, &(src), &(dst), &largest, transpose)) goto fail; \
 } while (0)
     LOAD(weights->embedding, resident.embedding, false);
+    // Token lookup reads the embedding row on the CPU. Excluding the table
+    // from the Metal views also keeps the overlap bound at the output size.
+    resident.gpu_offset = cursor;
+    largest = 0;
     LOAD(weights->output, resident.output, false);
     LOAD(weights->output_norm, resident.output_norm, false);
     for (; layer < DS4_ERGO_LAYERS; layer++) {
@@ -117,9 +131,8 @@ bool ds4_ergo_resident_load(const ds4_ergo_weights *weights,
     }
 #undef LOAD
     field = "Metal model views";
-    if (cursor != resident.bytes ||
-        !ds4_gpu_set_model_map_range(resident.arena, resident.bytes, 0,
-                                     resident.bytes, largest)) goto fail;
+    resident.gpu_max_tensor_bytes = largest;
+    if (cursor != resident.bytes || !ds4_ergo_resident_map(&resident)) goto fail;
     *out = resident;
     return true;
 fail:
@@ -151,6 +164,12 @@ static uint32_t ergo_capacity(uint32_t layer, uint32_t context) {
 void ds4_ergo_decoder_free(ds4_ergo_decoder *d) {
     if (!d) return;
     ds4_gpu_synchronize();
+    if (d->cache && getenv("DS4_ERGO_MEMORY_REPORT")) {
+        ds4_ergo_cache_stats stats = ds4_ergo_cache_get_stats(d->cache);
+        fprintf(stderr, "ds4: Ergo expert cache hits=%" PRIu64 " misses=%" PRIu64
+                        " fills=%" PRIu64 "\n", stats.hits, stats.misses, stats.fills);
+        ds4_gpu_print_memory_report("Ergo decoder at teardown");
+    }
     for (unsigned i = 0; i < DS4_ERGO_LAYERS; i++) {
         ds4_gpu_tensor_free(d->k[i]);
         ds4_gpu_tensor_free(d->v[i]);
@@ -226,6 +245,14 @@ ds4_ergo_decoder *ds4_ergo_decoder_create(const ds4_ergo_weights *weights,
     }
     if (!ds4_gpu_set_model_map_range(d->arena, d->arena_bytes, 0,
                                      d->arena_bytes, matrix)) goto fail;
+    if (getenv("DS4_ERGO_MEMORY_REPORT")) {
+        const double gib = (double)(UINT64_C(1) << 30);
+        fprintf(stderr, "ds4: Ergo memory limit=%.2f GiB weights=%.2f GiB "
+                        "KV=%.2f GiB experts=%.2f GiB (%u slots) scratch=%.2f GiB\n",
+                memory->limit / gib, memory->weights / gib, memory->kv / gib,
+                memory->expert_arena / gib, memory->expert_slots, memory->scratch / gib);
+        ds4_gpu_print_memory_report("Ergo decoder at startup");
+    }
     return d;
 fail:
     snprintf(err, errlen, "Ergo: cannot allocate decoder buffers");

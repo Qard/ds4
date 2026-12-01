@@ -16,4 +16,6 @@ bool ds4_ergo_cache_get(ds4_ergo_cache *cache, uint32_t layer, uint32_t expert,
                        const ds4_ergo_tensor *up, const ds4_ergo_tensor *up_scales,
                        const ds4_ergo_tensor *down, const ds4_ergo_tensor *down_scales,
                        uint64_t *up_offset, uint64_t *down_offset);
+typedef struct { uint64_t hits, misses, fills; } ds4_ergo_cache_stats;
+ds4_ergo_cache_stats ds4_ergo_cache_get_stats(const ds4_ergo_cache *cache);
 #endif

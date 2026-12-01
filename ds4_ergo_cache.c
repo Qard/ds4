@@ -10,6 +10,7 @@ struct ds4_ergo_cache {
     unsigned char *arena;
     size_t matrix_bytes, matrix_stride, slot_count;
     uint64_t clock;
+    ds4_ergo_cache_stats stats;
     ergo_slot slots[];
 };
 
@@ -53,6 +54,7 @@ bool ds4_ergo_cache_get(ds4_ergo_cache *cache, uint32_t layer, uint32_t expert,
     size_t first = slot * 2 * cache->matrix_stride;
     size_t second = first + cache->matrix_stride;
     if (!hit) {
+        cache->stats.misses++;
         cache->slots[slot].touched = 0;
         if (!ds4_ergo_read_mxfp4(up, up_scales, expert, cache->arena + first,
                                  cache->matrix_bytes) ||
@@ -60,9 +62,15 @@ bool ds4_ergo_cache_get(ds4_ergo_cache *cache, uint32_t layer, uint32_t expert,
                                  cache->matrix_bytes)) return false;
         cache->slots[slot].layer = layer;
         cache->slots[slot].expert = expert;
-    }
+        cache->stats.fills++;
+    } else cache->stats.hits++;
     cache->slots[slot].touched = ++cache->clock;
     *up_offset = first;
     *down_offset = second;
     return true;
+}
+
+
+ds4_ergo_cache_stats ds4_ergo_cache_get_stats(const ds4_ergo_cache *cache) {
+    return cache ? cache->stats : (ds4_ergo_cache_stats){0};
 }

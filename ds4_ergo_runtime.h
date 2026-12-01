@@ -20,13 +20,14 @@ typedef struct {
 
 typedef struct {
     void *arena;
-    uint64_t bytes;
+    uint64_t bytes, gpu_offset, gpu_max_tensor_bytes;
     uint64_t embedding, output, output_norm;
     ds4_ergo_resident_layer layers[DS4_ERGO_LAYERS];
 } ds4_ergo_resident;
 
 bool ds4_ergo_resident_load(const ds4_ergo_weights *weights,
                             ds4_ergo_resident *out, char *err, size_t errlen);
+bool ds4_ergo_resident_map(const ds4_ergo_resident *resident);
 /* Release after the engine has stopped and destroyed its Metal views. */
 void ds4_ergo_resident_free(ds4_ergo_resident *resident);
 
