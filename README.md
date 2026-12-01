@@ -28,8 +28,8 @@ available for weights:
 model="$HOME/.ds4/models/amazon-ergo-mxfp4"
 hf download Amazon-FMR/Ergo --revision 5700ec7df58ec686f71aff5705e640c03aa530f9 --local-dir "$model"
 make
-./ds4 --metal --model "$model" --ctx 4096 -n 32 -p "Explain what an SSD does."
-./ds4-server --metal --model "$model" --ctx 4096 --port 8000
+./ds4 --metal --model "$model" --ctx 4096 --ssd-streaming-cache-experts 40GB -n 32 -p "Explain what an SSD does."
+./ds4-server --metal --model "$model" --ctx 4096 --ssd-streaming-cache-experts 40GB --port 8000
 ```
 
 Ergo keeps shared weights in unified memory and loads routed experts from
@@ -41,8 +41,14 @@ caps model allocations using the Metal working-set recommendation and a
 
 Set `DS4_ERGO_MEMORY_REPORT=1` when checking allocation and expert-cache
 statistics. The Metal fixture suite runs with `make test-ergo-metal`.
-Full-checkpoint generation and host memory pressure still need validation
-on the 128 GiB M5 Max.
+On a 128 GiB M5 Max, the 40 GB cache setting and 4096-token context used
+39.98 GiB for 1,204 expert slots, 47.50 GiB for shared weights, and
+0.34 GiB for KV. The full-checkpoint CLI smoke test peaked at 88.26 GiB
+of process footprint and decoded at 0.38 tokens/s. The OpenAI-compatible
+server advertised `amazon-ergo` in `/v1/models` and answered the same prompt
+with an 88.26 GiB footprint at teardown. macOS reported at least 22%
+system-wide memory free across the two runs, and swap usage ended below
+the pre-run baseline.
 
 ## Supported hardware
 
