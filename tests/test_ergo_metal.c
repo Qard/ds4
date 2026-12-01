@@ -171,6 +171,29 @@ static void attention_case(void) {
     CHECK(ds4_gpu_synchronize());while(npool)ds4_gpu_tensor_free(pool[--npool]);ds4_gpu_cleanup();
     munmap(model,model_bytes);close(model_fd);
 }
+/* Reconstruct the original adjacent-nibble source from the verified packed
+ * fixture so the cache exercises file reads, conversion, and Metal together. */
+static void write_source_matrix(FILE *file, const uint8_t *packed, uint32_t rows,
+                                uint32_t cols, ds4_ergo_tensor *codes,
+                                ds4_ergo_tensor *scales) {
+    uint64_t blocks = (uint64_t)rows * cols / 32;
+    uint64_t start = (uint64_t)ftello(file);
+    *codes = (ds4_ergo_tensor){fileno(file), DS4_ERGO_U8, 3,
+        {1, rows, cols / 2}, start, blocks * 16};
+    *scales = (ds4_ergo_tensor){fileno(file), DS4_ERGO_U8, 3,
+        {1, rows, cols / 32}, start + blocks * 16, blocks};
+    for (uint64_t b = 0; b < blocks; b++) {
+        uint8_t adjacent[16];
+        const uint8_t *v = packed + b * 17 + 1;
+        for (unsigned i = 0; i < 8; i++) {
+            adjacent[i] = (v[2*i] & 15) | ((v[2*i+1] & 15) << 4);
+            adjacent[i+8] = (v[2*i] >> 4) | (v[2*i+1] & 240);
+        }
+        CHECK(fwrite(adjacent, 1, sizeof(adjacent), file) == sizeof(adjacent));
+    }
+    for (uint64_t b = 0; b < blocks; b++) CHECK(fputc(packed[b*17], file) != EOF);
+}
+
 static void real_expert(const char *base) {
     char path[1024]; snprintf(path,sizeof(path),"%s.txt",base);
     FILE *f=fopen(path,"r"); CHECK(f); nentries=0;
@@ -192,26 +215,36 @@ static void real_expert(const char *base) {
     CHECK(ds4_gpu_set_model_map_range(stage,bytes,0,bytes,matrix));
     ds4_gpu_tensor *x=load("input"),*mid=alloc(h),*raw=alloc(d),*out=alloc(d);
     float *resident=malloc(d*4),*actual=malloc(d*4);CHECK(resident && actual);
-    for(int streamed=0;streamed<2;streamed++) {
-        const void *map=model;uint64_t size=model_bytes;
-        uint64_t up=offset("up"),down=offset("down"),normoff=offset("norm");
-        if(streamed) {
-            CHECK(ds4_gpu_synchronize());
-            read_exact(model_fd,stage,matrix,up);
-            read_exact(model_fd,(char *)stage+matrix,matrix,down);
-            read_exact(model_fd,(char *)stage+2*matrix,d*4,normoff);
-            map=stage;size=bytes;up=0;down=matrix;normoff=2*matrix;
-        }
-        printf("Real Ergo checkpoint expert: %s MXFP4, 8192 -> 4096 -> 8192\n",streamed?"explicit pread staging":"resident");
-        uint32_t type=39;
-        CHECK(ds4_gpu_qwen4_multi_gemv_tensor(x,1,d,1,&mid,map,size,&up,&type,&h));
-        CHECK(ds4_gpu_ergo_relu2(mid,mid,h));CHECK(compare("expected.mid",mid));
-        CHECK(ds4_gpu_qwen4_multi_gemv_tensor(mid,1,h,1,&raw,map,size,&down,&type,&d));CHECK(compare("expected.raw",raw));
-        CHECK(ds4_gpu_rms_norm_weight_tensor(out,raw,map,size,normoff,d,1e-12f));CHECK(compare("expected.output",out));
-        CHECK(ds4_gpu_tensor_read(out,0,actual,d*4));
-        if(streamed) { CHECK(!memcmp(actual,resident,d*4));puts("  streamed/resident MXFP4 expert output: bit-identical PASS"); }
-        else memcpy(resident,actual,d*4);
+    FILE *source = tmpfile();
+    CHECK(source);
+    ds4_ergo_expert_weights weights;
+    write_source_matrix(source, (const uint8_t *)model + offset("up"), h, d,
+                        &weights.up, &weights.up_scales);
+    write_source_matrix(source, (const uint8_t *)model + offset("down"), d, h,
+                        &weights.down, &weights.down_scales);
+    CHECK(fflush(source) == 0);
+    ds4_ergo_cache *cache = ds4_ergo_cache_create(stage, 2 * matrix, matrix);
+    CHECK(cache);
+    uint64_t up = offset("up"), down = offset("down");
+    const uint32_t type = 39;
+    CHECK(ds4_gpu_qwen4_multi_gemv_tensor(x, 1, d, 1, &mid, model, model_bytes, &up, &type, &h));
+    CHECK(ds4_gpu_ergo_relu2(mid, mid, h));
+    CHECK(ds4_gpu_qwen4_multi_gemv_tensor(mid, 1, h, 1, &raw, model, model_bytes, &down, &type, &d));
+    CHECK(ds4_gpu_rms_norm_weight_tensor(out, raw, model, model_bytes, offset("norm"), d, 1e-12f));
+    CHECK(ds4_gpu_tensor_read(out, 0, resident, d*4));
+    for (uint32_t layer = 0; layer < 3; layer++) {
+        CHECK(ds4_gpu_ergo_cached_expert(cache, stage, bytes, &weights, layer, 0, d, h, x, mid, raw));
+        CHECK(ds4_gpu_ergo_cached_expert(cache, stage, bytes, &weights, layer, 0, d, h, x, mid, raw));
+        CHECK(compare("expected.mid", mid));
+        CHECK(compare("expected.raw", raw));
+        CHECK(ds4_gpu_rms_norm_weight_tensor(out, raw, model, model_bytes, offset("norm"), d, 1e-12f));
+        CHECK(compare("expected.output", out));
+        CHECK(ds4_gpu_tensor_read(out, 0, actual, d*4));
+        CHECK(!memcmp(actual, resident, d*4));
     }
+    puts("Real Ergo expert Metal residency, hits and eviction: bit-identical PASS");
+    ds4_ergo_cache_free(cache);
+    fclose(source);
     free(resident);free(actual);
     CHECK(ds4_gpu_synchronize());while(npool) ds4_gpu_tensor_free(pool[--npool]);
     ds4_gpu_cleanup();munmap(stage,bytes);munmap(model,model_bytes);close(model_fd);

@@ -76,3 +76,29 @@ int ds4_gpu_ergo_attention(ds4_gpu_tensor *out,const ds4_gpu_tensor *qkv,
     ds4_gpu_end_compute_encoder(cb,enc);
     return ds4_gpu_finish_command_buffer(cb,owned,"Ergo GQA attention");
 }
+
+int ds4_gpu_ergo_cached_expert(ds4_ergo_cache *cache,
+    const void *arena, uint64_t arena_bytes, const ds4_ergo_expert_weights *weights,
+    uint32_t layer, uint32_t expert, uint32_t hidden, uint32_t intermediate,
+    const ds4_gpu_tensor *input, ds4_gpu_tensor *mid, ds4_gpu_tensor *output) {
+    if (!weights || !arena || !hidden || !intermediate || hidden % 32 ||
+        intermediate % 32 || weights->up.shape[1] != intermediate ||
+        weights->up.shape[2] != hidden / 2 ||
+        weights->down.shape[1] != hidden ||
+        weights->down.shape[2] != intermediate / 2) return 0;
+
+    /* A miss can overwrite a slot used by a previous command buffer. */
+    if (g_batch_cb || !ds4_gpu_synchronize()) return 0;
+    uint64_t up, down;
+    if (!ds4_ergo_cache_get(cache, layer, expert, &weights->up,
+                            &weights->up_scales, &weights->down,
+                            &weights->down_scales, &up, &down)) return 0;
+    const uint32_t mxfp4 = 39;
+    if (!ds4_gpu_begin_commands()) return 0;
+    int ok = ds4_gpu_qwen4_multi_gemv_tensor(input, 1, hidden, 1, &mid,
+                 arena, arena_bytes, &up, &mxfp4, &intermediate) &&
+             ds4_gpu_ergo_relu2(mid, mid, intermediate) &&
+             ds4_gpu_qwen4_multi_gemv_tensor(mid, 1, intermediate, 1, &output,
+                 arena, arena_bytes, &down, &mxfp4, &hidden);
+    return ds4_gpu_end_commands() && ok;
+}

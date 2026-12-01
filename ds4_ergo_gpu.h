@@ -13,4 +13,16 @@ int ds4_gpu_ergo_attention(ds4_gpu_tensor *out, const ds4_gpu_tensor *qkv,
     ds4_gpu_tensor *q, ds4_gpu_tensor *kc, ds4_gpu_tensor *vc,
     uint32_t heads, uint32_t kv_heads, uint32_t dim, uint32_t pos,
     uint32_t capacity, uint32_t window, float eps, float theta);
+#include "ds4_ergo_cache.h"
+
+typedef struct {
+    ds4_ergo_tensor up, up_scales, down, down_scales;
+} ds4_ergo_expert_weights;
+
+/* Execute the two resident projections and their ReLU² activation. The
+ * caller applies per-expert RMS normalization before weighting the route. */
+int ds4_gpu_ergo_cached_expert(ds4_ergo_cache *cache,
+    const void *arena, uint64_t arena_bytes, const ds4_ergo_expert_weights *weights,
+    uint32_t layer, uint32_t expert, uint32_t hidden, uint32_t intermediate,
+    const ds4_gpu_tensor *input, ds4_gpu_tensor *mid, ds4_gpu_tensor *output);
 #endif
