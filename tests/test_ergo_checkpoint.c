@@ -1,11 +1,20 @@
 #include "ds4_ergo_checkpoint.h"
 #include "ds4_ergo_cache.h"
 #include "ds4_ergo_weights.h"
+#include "ds4_ergo_runtime.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
 int main(int argc, char **argv) {
+    const uint64_t gib = UINT64_C(1) << 30;
+    ds4_ergo_memory_plan plan;
+    assert(ds4_ergo_plan_memory(128*gib, 120*gib, 48*gib, 32768, 8*gib, &plan));
+    assert(plan.limit == 112*gib && plan.expert_arena <= 8*gib);
+    assert(plan.kv == ((uint64_t)16 * 32768 + 48 * 512) * 8192);
+    assert(plan.weights + plan.kv + plan.scratch + plan.expert_arena <= plan.limit);
+    assert(!ds4_ergo_plan_memory(128*gib, 50*gib, 48*gib, 32768, 0, &plan));
+    assert(!ds4_ergo_plan_memory(128*gib, 120*gib, 48*gib, 0, 0, &plan));
     assert(argc == 2);
     char error[256];
     ds4_ergo_checkpoint *model = ds4_ergo_checkpoint_open(argv[1], error, sizeof(error));
