@@ -70,6 +70,17 @@ This is a lossy, opt-in mode. A 40 GiB cache holds 1,489 mixed-format
 pairs, compared with 1,204 MXFP4 pairs. Benchmark cold and warmed sidecars
 separately because conversion runs synchronously on the first miss.
 
+On a 128 GiB M5 Max with a 4,096-token context, 40 GB expert cache,
+and the raw prompt `The first five prime numbers in order are`, a
+six-token greedy decode measured 0.89 tokens/s in MXFP4, 0.03 tokens/s
+with a partially populated Q2_K sidecar, and 1.08 tokens/s after the
+sidecar was populated. The warmed run had 3,782 cache misses versus
+3,967 in MXFP4, and both produced the same continuation. The partially
+populated run performed 2,967 conversions and took 701 seconds including
+model load. A separate one-token prompt (`Paris`) produced different
+greedy tokens in MXFP4 and Q2_K. These are throughput checks and smoke
+tests. Coding and tool-use quality are unmeasured.
+
 ## Supported hardware
 
 * **Metal**, the primary target, on Macs with 64 GB (for Qwen Flash next) and 96 GB or more (for DeepSeek and GLM). Smaller machines can use SSD streaming. SSD streaming is also needed in order to run very large models such as full GLM 5.x (not Flash) on 128GB systems.
